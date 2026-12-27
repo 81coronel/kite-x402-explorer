@@ -52,7 +52,10 @@ async function rpc(requests: {id:number;jsonrpc:string;method:string;params:unkn
   return answers;
 }
 function quantity(value: string | undefined): bigint {
-  if (!value || !/^0x[\da-f]+$/i.test(value)) throw new Error('Missing or invalid RPC quantity');
+  // JSON-RPC QUANTITY is lowercase 0x-prefixed hex with no leading zeros (except 0x0).
+  if (!value || !/^0x(?:0|[1-9a-fA-F][0-9a-fA-F]*)$/.test(value)) {
+    throw new Error('Missing or invalid RPC quantity');
+  }
   return BigInt(value);
 }
 export async function checkRpc(fetcher: typeof fetch = fetch): Promise<CheckEvidence> {
