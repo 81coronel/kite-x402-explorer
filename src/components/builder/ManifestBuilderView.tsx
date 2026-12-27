@@ -245,8 +245,10 @@ export const ManifestBuilderView: React.FC<ManifestBuilderViewProps> = ({
   };
 
   // Endpoint helpers
+  const pendingPathFocus = React.useRef<number | null>(null);
   const handleAddEndpoint = () => {
     const key = nextEndpointKey.current++;
+    pendingPathFocus.current = key;
     setEndpointKeys(keys => [...keys, key]);
     setFormData((prev) => {
       // 与实际追加使用同一份最新表单，避免按旧数量生成已占用路径。
@@ -748,6 +750,12 @@ export const ManifestBuilderView: React.FC<ManifestBuilderViewProps> = ({
                       </select>
 
                       <input aria-label="Endpoint path"
+                        ref={input => {
+                          if (!input || pendingPathFocus.current !== endpointKeys[idx]) return;
+                          pendingPathFocus.current = null;
+                          input.focus();
+                          input.select();
+                        }}
                         type="text"
                         value={ep.path}
                         onChange={(e) => handleUpdateEndpoint(idx, 'path', e.target.value)}
