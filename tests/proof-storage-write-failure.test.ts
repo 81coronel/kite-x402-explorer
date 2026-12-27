@@ -92,7 +92,11 @@ for (const operation of ['save', 'import', 'delete'] as const) {
       assert.equal(result.added, 0);
       assert.match(result.error ?? '', /read/i);
     }
-    if (operation === 'delete') deleteProof(incoming.id);
+    if (operation === 'delete') {
+      const failed = t.mock.fn();
+      deleteProof(incoming.id, failed);
+      assert.equal(failed.mock.callCount(), 1);
+    }
     assert.deepEqual(f.events, []);
     f.failures.read = false;
     assert.deepEqual(getStoredProofs(), [existing]);

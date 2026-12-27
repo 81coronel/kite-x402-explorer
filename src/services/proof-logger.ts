@@ -132,15 +132,19 @@ export function importProofs(incoming: PaymentProofRecord[]): { added: number; s
 /**
  * Deletes a single proof record by ID.
  */
-export function deleteProof(id: string): void {
+export function deleteProof(id: string, onFailure?: () => void): void {
   const current = readProofSnapshot();
-  if (current === null) return;
+  if (current === null) {
+    onFailure?.();
+    return;
+  }
   const updated = current.filter((p) => p.id !== id);
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
   } catch (err) {
     console.error('Failed to remove payment proof from localStorage', err);
     // 存储未提交时保留抽屉现有记录，不能通知组件删除已成功。
+    onFailure?.();
     return;
   }
   notifyListeners(updated);
@@ -149,12 +153,13 @@ export function deleteProof(id: string): void {
 /**
  * Clears all proof records from local storage.
  */
-export function clearAllProofs(): void {
+export function clearAllProofs(onFailure?: () => void): void {
   try {
     localStorage.removeItem(STORAGE_KEY);
   } catch (err) {
     console.error('Failed to clear payment proofs from localStorage', err);
     // 清空被浏览器拒绝时，持久化回执仍存在，不发布虚假的空列表。
+    onFailure?.();
     return;
   }
   notifyListeners([]);
