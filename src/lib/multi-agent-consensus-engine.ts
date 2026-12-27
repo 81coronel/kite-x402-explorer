@@ -154,6 +154,14 @@ export function submitAgentCommitment(
     throw new Error(`Agent ${commitment.agentAddress} has already committed to this proposal`);
   }
 
+  if (!Number.isSafeInteger(proposal.createdAt) || proposal.createdAt < 0) {
+    throw new Error('Invalid proposal creation timestamp');
+  }
+
+  if (!Number.isSafeInteger(currentTimestamp) || currentTimestamp < proposal.createdAt) {
+    throw new Error('Commitment timestamp precedes proposal creation');
+  }
+
   // 每次转换拥有自己的投票记录，旧快照或提交方后续修改不能重写已接收的票和权重。
   const updatedCommitments = [...proposal.commitments, commitment].map((entry) => ({ ...entry }));
   const newStatus: ConsensusStatus =
@@ -180,6 +188,14 @@ export function evaluateConsensus(
 
   const isExpired = currentTimestamp > proposal.deadlineTimestamp;
   const isFull = proposal.commitments.length >= proposal.maxNodes;
+
+  if (!Number.isSafeInteger(proposal.createdAt) || proposal.createdAt < 0) {
+    throw new Error('Invalid evaluation timestamp or deadline');
+  }
+
+  if (!Number.isSafeInteger(currentTimestamp) || currentTimestamp < proposal.createdAt) {
+    throw new Error('Evaluation timestamp precedes proposal creation');
+  }
 
   if (proposal.commitments.length < proposal.minNodes && !isExpired) {
     throw new Error(
