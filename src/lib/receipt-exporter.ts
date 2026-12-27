@@ -4,6 +4,18 @@ import { keccak256, toHex } from 'viem';
 import { redactProof } from './proof-privacy.js';
 import { proofRecordErrors } from './proof-schema.js';
 
+function isPlainObject(value: unknown): value is Record<string, any> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function computeReceiptDigest(proof: Pick<PaymentProofRecord, 'id' | 'network' | 'payerAddress' | 'payToAddress' | 'amountRaw' | 'txHash'>): `0x${string}` {
+  return keccak256(
+    toHex(
+      `${proof.id}:${proof.network}:${proof.payerAddress}:${proof.payToAddress}:${proof.amountRaw}:${proof.txHash || 'none'}`
+    )
+  );
+}
+
 function receiptSource(proof: PaymentProofRecord): ProofSource {
   return proof.source ?? (proof.status === 'simulated' ? 'simulation' : 'reported');
 }
@@ -47,7 +59,7 @@ export function validateReceiptEvidence(proof: PaymentProofRecord): ProofSource 
  */
 export function buildVerifiableReceipt(record: PaymentProofRecord): VerifiablePaymentReceipt {
   // 未知网络不能借用 Kite 测试网名称、浏览器或 facilitator 生成误导性回执。
-  if (!Object.prototype.hasOwnProperty.call(KITE_CHAINS, record.network)) {
+  if (!isPlainObject(record) || typeof record.network !== 'string' || !Object.prototype.hasOwnProperty.call(KITE_CHAINS, record.network)) {
     throw new Error('Unsupported receipt network');
   }
   const source = validateReceiptEvidence(record);
@@ -102,9 +114,7 @@ export function buildVerifiableReceipt(record: PaymentProofRecord): VerifiablePa
           ? 'This record reports settlement. Verify the transaction independently on-chain.'
           : 'This record does not verify an on-chain settlement or final token balance.',
       // Content fingerprint for comparison, not an authenticated settlement proof.
-      receiptDigest: keccak256(toHex(
-        `${proof.id}:${proof.network}:${proof.payerAddress}:${proof.payToAddress}:${proof.amountRaw}:${proof.txHash || 'none'}`
-      )),
+      receiptDigest: computeReceiptDigest(proof),
     },
   };
 }
@@ -174,21 +184,51 @@ export interface ReceiptValidationResult {
  * Validates and converts an imported verifiable JSON receipt into a PaymentProofRecord.
  */
 export function parseAndValidateReceipt(rawJson: unknown): ReceiptValidationResult {
-  if (!rawJson || typeof rawJson !== 'object' || Array.isArray(rawJson))
+  if (!isPlainObject(rawJson))
     return { valid: false, errors: ['Expected a receipt object'] };
-  const r = rawJson as Record<string, any>;
+  const r = rawJson;
   let candidate: unknown = r;
-  if (r.protocol || r.payment || r.service) {
-    if (r.$schema !== 'https://gokite.ai/schemas/x402-receipt-v1.json' || r.protocol?.version !== 2 ||
-        !r.service || typeof r.service !== 'object' || !r.payment || typeof r.payment !== 'object')
+  let expectedDigest: unknown;
+  const isEnvelope =
+    Object.hasOwn(r, '$schema') ||
+    Object.hasOwn(r, 'protocol') ||
+    Object.hasOwn(r, 'payment') ||
+    Object.hasOwn(r, 'service');
+  if (isEnvelope) {
+    if (r.$schema !== 'https://gokite.ai/schemas/x402-receipt-v1.json' ||
+        !isPlainObject(r.protocol) || r.protocol.version !== 2 ||
+        !isPlainObject(r.service) || !isPlainObject(r.payment))
       return { valid: false, errors: ['Unsupported or incomplete receipt schema'] };
+    if (r.verification !== undefined) {
+      if (!isPlainObject(r.verification))
+        return { valid: false, errors: ['Invalid receipt verification metadata'] };
+      if (r.verification.clientVerified !== undefined && r.verification.clientVerified !== false)
+        return { valid: false, errors: ['Imported receipts cannot claim client verification'] };
+      expectedDigest = r.verification.receiptDigest;
+    }
     const p = r.payment;
     const s = r.service;
     const settlement = p.settlement;
-    if (!settlement || typeof settlement.settled !== 'boolean' || !p.authorization || typeof p.authorization !== 'object')
+    if (!isPlainObject(settlement) || typeof settlement.settled !== 'boolean' || !isPlainObject(p.authorization))
       return { valid: false, errors: ['Missing settlement or authorization metadata'] };
     if (settlement.settled !== (settlement.status === 'settled' && Boolean(settlement.txHash)))
       return { valid: false, errors: ['Inconsistent reported settlement status'] };
+    if (typeof p.network === 'string' && Object.prototype.hasOwnProperty.call(KITE_CHAINS, p.network)) {
+      const chainConfig = KITE_CHAINS[p.network];
+      const expectedChainName = chainConfig.name === 'testnet' ? 'Kite Testnet' : 'Kite Mainnet';
+      if (p.chainName !== undefined && p.chainName !== expectedChainName)
+        return { valid: false, errors: ['Receipt chainName does not match payment network'] };
+      if (settlement.facilitator !== undefined && settlement.facilitator !== chainConfig.facilitatorUrl)
+        return { valid: false, errors: ['Receipt facilitator URL does not match payment network'] };
+      if (settlement.explorerUrl !== undefined) {
+        const expectedExplorerUrl =
+          typeof settlement.txHash === 'string' && settlement.txHash.length > 0
+            ? `${chainConfig.explorerUrl}/tx/${settlement.txHash}`
+            : undefined;
+        if (settlement.explorerUrl !== expectedExplorerUrl)
+          return { valid: false, errors: ['Receipt explorerUrl does not match settlement transaction'] };
+      }
+    }
     const auth = p.authorization;
     // The exporter uses 0x0 only when there is no authorization to import.
     // Do not discard a validity window or signature fields on that path.
@@ -216,6 +256,13 @@ export function parseAndValidateReceipt(rawJson: unknown): ReceiptValidationResu
     };
   }
   const errors = receiptEvidenceErrors(candidate);
+  if (errors.length === 0 && expectedDigest !== undefined) {
+    const computed = computeReceiptDigest(candidate as PaymentProofRecord);
+    if (typeof expectedDigest !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(expectedDigest) ||
+        expectedDigest.toLowerCase() !== computed.toLowerCase()) {
+      errors.push('Receipt digest does not match payment fields');
+    }
+  }
   return errors.length ? { valid: false, errors } : {
     valid: true, errors: [], proofRecord: redactProof(candidate as PaymentProofRecord),
   };
