@@ -76,6 +76,7 @@ export const CodeSnippetGenerator: React.FC<CodeSnippetGeneratorProps> = ({
   const chainId = isTestnet ? 2368 : 2366;
 
   const handleCopy = async (text: string) => {
+    if (copyResult?.status === 'pending') return;
     setCopyResult({ text, status: 'pending' });
     try {
       await navigator.clipboard.writeText(text);
@@ -314,7 +315,7 @@ export const CodeSnippetGenerator: React.FC<CodeSnippetGeneratorProps> = ({
         </pre>
         <button
           onClick={() => handleCopy(activeCode)}
-          disabled={copyStatus === 'pending'}
+          aria-disabled={copyStatus === 'pending'}
           style={{
             position: 'absolute',
             top: '8px',
