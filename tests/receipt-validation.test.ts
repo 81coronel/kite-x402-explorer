@@ -90,6 +90,16 @@ test('receipt exports reject inconsistent sources, statuses, and transaction evi
   assert.equal(parseAndValidateReceipt({...valid, verification: {...valid.verification, source: 'reported'}}).valid, false);
 });
 
+test('CSV export neutralizes cells that begin with a tab or line break', () => {
+  for (const prefix of ['\t', '\r', '\n']) {
+    const csv = serializeReceiptsCsv([{ ...proof, serviceName: `${prefix}plain` }]);
+    const dataLine = csv.split('\r\n')[1];
+    assert.ok(dataLine.startsWith(`"\'${prefix}plain"`), JSON.stringify(dataLine));
+  }
+  const escaped = serializeReceiptsCsv([{ ...proof, serviceName: '\t"quoted"' }]);
+  assert.match(escaped, /"'\t""quoted"""/);
+});
+
 test('invalid records stop batch downloads, clipboard output, and CSV exports', async (t) => {
   const invalid = {...proof, txHash};
   const createUrl = t.mock.method(URL, 'createObjectURL');

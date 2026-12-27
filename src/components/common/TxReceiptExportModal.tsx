@@ -21,7 +21,7 @@ const csvHeaders = ['serviceName', 'network', 'tokenSymbol', 'amountRaw', 'statu
 
 function csvCell(value: string): string {
   // A quoted CSV field can still execute as a formula in spreadsheet software.
-  const safe = /^[\s\x00-\x1f]*[=+\-@]/.test(value) ? `'${value}` : value;
+  const safe = /^[\s\x00-\x1f]*[=+\-@]/.test(value) || /^[\t\r\n]/.test(value) ? `'${value}` : value;
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
