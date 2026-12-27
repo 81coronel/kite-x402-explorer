@@ -117,3 +117,20 @@ test('README probe respects the documented Accept header', () => {
   assert.match(command, /accept: text\/csv/);
   assert.doesNotMatch(command, /accept: application\/json/i);
 });
+
+test('README table cells keep CR, LF and CRLF inside a single row', () => {
+  const endpoint = manifest.endpoints[0];
+  const readme = buildServiceReadme({
+    ...manifest,
+    upstream: { ...manifest.upstream, name: 'Data\rSource' },
+    endpoints: [
+      { ...endpoint, summary: 'Search\ra\nb\r\nc | d' },
+      { ...endpoint, path: '/v1/next', summary: 'Next result' },
+    ],
+  });
+  assert.ok(readme.includes('| Upstream | Data Source (https://example.com) |\n'));
+  assert.ok(readme.includes(
+    '| GET | `/v1/search` | 0.001 | Search a b c \\| d |\n' +
+    '| GET | `/v1/next` | 0.001 | Next result |\n',
+  ));
+});
