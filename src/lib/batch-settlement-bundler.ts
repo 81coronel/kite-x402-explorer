@@ -434,7 +434,11 @@ export function executeSettlementBundle(
   if (snapshot.status !== 'pending') {
     throw new Error(`Cannot settle bundle ${snapshot.bundleId} with current status: ${snapshot.status}`);
   }
-  if (!txHash || !txHash.startsWith('0x') || txHash.length !== 66) {
+  if (
+    typeof txHash !== 'string' ||
+    !/^0x[0-9a-fA-F]{64}$/.test(txHash) ||
+    /^0x0{64}$/i.test(txHash)
+  ) {
     throw new Error(`Invalid settlement transaction hash: ${txHash}`);
   }
   if (typeof confirmOnChainSettlement !== 'function') {
