@@ -30,7 +30,7 @@ export const P95LatencyTracker: React.FC<P95LatencyTrackerProps> = ({
       {count === 0 ? <p>No observations</p> : (
         <div className="grid grid-cols-3 gap-4 pt-4">
           <p>P50 Median: {p50} ms</p>
-          <p>Mean Average: {avg} ms</p>
+          <p>Mean Average: {avg === null ? '—' : `${avg.toFixed(2)} ms`}</p>
           <p>P95 Quantile: {p95} ms</p>
         </div>
       )}

@@ -12,10 +12,20 @@ test('latency tracker reports only supplied observations', () => {
       blockNumber: i + 1, propagationTimeMs, gasUsedPercent: 50, timestamp: i + 1,
     })),
   }));
-  assert.match(html, /250 ms/);
+  assert.match(html, /250\.00 ms/);
   assert.match(html, /400 ms/);
   assert.doesNotMatch(html, /Live Telemetry/);
   assert.match(renderToStaticMarkup(React.createElement(P95LatencyTracker, { metrics: [] })), /No observations/);
+});
+
+test('latency tracker rounds the mean instead of printing raw float noise', () => {
+  const html = renderToStaticMarkup(React.createElement(P95LatencyTracker, {
+    metrics: [100, 101, 100].map((propagationTimeMs, i) => ({
+      blockNumber: i + 1, propagationTimeMs, gasUsedPercent: 50, timestamp: i + 1,
+    })),
+  }));
+  assert.match(html, /Mean Average: 100\.33 ms/);
+  assert.doesNotMatch(html, /100\.33333333333333/);
 });
 
 test('latency tracker fills its rolling window with valid observations only', () => {
@@ -27,7 +37,7 @@ test('latency tracker fills its rolling window with valid observations only', ()
   }));
   assert.match(html, /Observed rolling window \(2 blocks\)/);
   assert.match(html, /P50 Median: 200 ms/);
-  assert.match(html, /Mean Average: 200 ms/);
+  assert.match(html, /Mean Average: 200\.00 ms/);
   assert.match(html, /P95 Quantile: 300 ms/);
   assert.doesNotMatch(html, /NaN/);
 });
