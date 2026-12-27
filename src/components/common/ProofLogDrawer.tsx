@@ -102,7 +102,14 @@ export const ProofLogDrawer: React.FC<ProofLogDrawerProps> = ({ isOpen, onClose 
         }
 
         if (toImport.length > 0) {
-          const result = importProofs(toImport);
+          const result = importProofs(toImport, count => window.confirm(
+            `Only the ${MAX_STORED_PROOFS} newest records are kept. Importing will permanently remove ` +
+            `${count} existing local proof record${count === 1 ? '' : 's'}. Cancel to export a backup first. Continue?`
+          ));
+          if (result.cancelled) {
+            setImportStatus({ message: 'Import cancelled.', invalid: 0 });
+            return;
+          }
           if (result.error) {
             alert(result.error);
             return;
