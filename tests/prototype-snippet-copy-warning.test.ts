@@ -26,3 +26,14 @@ test('copied Swarm and State Channel snippets carry the local-prototype warning'
   assert.match(channel, /^\/\/ Local prototype only: \.\/stream-channel-router is Explorer-local source, not an installable package or published Kite SDK\./);
   assert.doesNotMatch(channel, /^\/\/ Kite Stream Channel/);
 });
+
+test('mainnet snippets keep the same prototype warnings and six-decimal context', () => {
+  const mainnet: ServiceManifest = { ...service, network: 'eip155:2366' };
+  const swarm = buildSwarmSnippet(mainnet, endpoint);
+  assert.match(swarm, /^\/\/ Local prototype only: this Swarm task shape is illustrative, not a published Kite SDK or service schema\./);
+
+  const channel = buildStreamChannelSnippet(mainnet, 2366);
+  assert.match(channel, /^\/\/ Local prototype only: \.\/stream-channel-router is Explorer-local source, not an installable package or published Kite SDK\./);
+  assert.match(channel, /EIP-155: 2366/);
+  assert.match(channel, /USDC\.e base units \(6 decimals\)/);
+});
