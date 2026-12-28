@@ -25,6 +25,32 @@ test.beforeEach(async ({ page }) => {
   await page.getByRole('button', { name: /^Proofs/ }).click();
 });
 
+test('CSV downloads follow the visible receipt order and combined filters on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const drawer = page.getByRole('dialog');
+  const csv = drawer.getByRole('button', { name: /Export CSV/ });
+  const checkDownload = async (ids: string[]) => {
+    await expect(csv).toHaveText(`Export CSV (${ids.length})`);
+    const pending = page.waitForEvent('download');
+    await csv.click();
+    const file = await pending;
+    expect(file.suggestedFilename()).toMatch(/^kite-x402-audit-proofs-\d{4}-\d{2}-\d{2}\.csv$/);
+    const text = await readFile(await file.path(), 'utf8');
+    expect(text.startsWith('\uFEFFserviceName,')).toBe(true);
+    const rows = text.trimEnd().split('\r\n').slice(1);
+    expect(rows.map(row => row.match(/"(receipt-\d+)"/)?.[1])).toEqual(ids);
+  };
+  await checkDownload(Array.from({ length: 8 }, (_, i) => 'receipt-' + i));
+  await drawer.getByRole('combobox', { name: 'Date' }).selectOption('1');
+  await checkDownload(['receipt-5', 'receipt-6']);
+  await drawer.getByRole('button', { name: 'Simulated', exact: true }).click();
+  const search = drawer.getByRole('textbox', { name: 'Search proof logs' });
+  await search.fill('missing');
+  await expect(csv).toBeDisabled();
+  await search.fill('catalog');
+  await checkDownload(['receipt-5']);
+});
+
 test('relative ranges include today and exclude future local days', async ({ page }) => {
   const drawer = page.getByRole('dialog');
   const date = drawer.getByRole('combobox', { name: 'Date' });

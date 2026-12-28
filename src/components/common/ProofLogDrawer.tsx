@@ -12,6 +12,7 @@ import {
 import {
   downloadReceiptAsJson,
   downloadBatchReceiptsAsJson,
+  downloadBatchReceiptsAsCsv,
   copyReceiptJson,
   parseAndValidateReceipt,
 } from '../../lib/receipt-exporter.js';
@@ -552,6 +553,18 @@ export const ProofLogDrawer: React.FC<ProofLogDrawerProps> = ({ isOpen, onClose 
                 title="Export matching records as a single JSON report"
               >
                 <Download size={13} /> Export Filtered ({filteredProofs.length})
+              </button>
+            )}
+            {proofs.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={filteredProofs.length === 0}
+                onClick={() => handleExport(() => downloadBatchReceiptsAsCsv(filteredProofs))}
+                style={{ fontSize: '0.78rem', padding: '0.4rem 0.75rem' }}
+                title="Download the receipts matching the current filters as CSV"
+              >
+                <Download size={13} /> Export CSV ({filteredProofs.length})
               </button>
             )}
           </div>

@@ -119,6 +119,31 @@ export function buildVerifiableReceipt(record: PaymentProofRecord): VerifiablePa
   };
 }
 
+const csvHeaders = ['serviceName', 'network', 'tokenSymbol', 'amountRaw', 'status',
+  'txHash', 'payerAddress', 'payToAddress', 'timestamp', 'source', 'id', 'httpMethod', 'endpointPath', 'tokenAddress', 'responseStatus'] as const;
+
+function csvCell(value: string): string {
+  // A quoted CSV field can still execute as a formula in spreadsheet software.
+  const safe = /^[\s\x00-\x1f]*[=+\-@]/.test(value) || /^[\t\r\n]/.test(value) ? `'${value}` : value;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+export function serializeReceiptsCsv(items: PaymentProofRecord[]): string {
+  const rows = items.map((item) => {
+    const source = validateReceiptEvidence(item);
+    const evidence = { ...redactProof(item), source };
+    return csvHeaders.map((key) => csvCell(String(evidence[key] ?? ''))).join(',');
+  });
+  return [csvHeaders.join(','), ...rows].join('\r\n') + '\r\n';
+}
+
+export function downloadBatchReceiptsAsCsv(proofs: PaymentProofRecord[]): void {
+  if (!proofs.length) return;
+  // A UTF-8 BOM lets spreadsheet apps detect non-ASCII service names.
+  downloadBlob(new Blob(['\uFEFF', serializeReceiptsCsv(proofs)], { type: 'text/csv;charset=utf-8' }),
+    `kite-x402-audit-proofs-${new Date().toISOString().slice(0, 10)}.csv`);
+}
+
 /** Starts a file download; the object URL stays alive until the browser begins it. */
 function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
