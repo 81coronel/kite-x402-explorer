@@ -29,6 +29,19 @@ function readOrigins(env: NodeJS.ProcessEnv, setting: string): string[] {
   return [...new Set(values.map(value => parseOrigin(value, setting)))];
 }
 
+function registeredOrigin(value: string): string {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error('Registered service base_url must contain only HTTPS origins');
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+    throw new Error('Registered service base_url must contain only HTTPS origins');
+  }
+  return url.origin;
+}
+
 export function parseServerConfig(
   env: NodeJS.ProcessEnv,
   registeredUrls = INITIAL_SERVICES.flatMap(service => service.base_url ? [service.base_url] : []),
@@ -47,7 +60,7 @@ export function parseServerConfig(
     officialProbeAllowedOrigins: readOrigins(env, 'OFFICIAL_PROBE_ALLOWED_ORIGINS'),
     corsAllowedOrigins: readOrigins(env, 'CORS_ALLOWED_ORIGINS'),
     allowedOrigins: [...new Set([
-      ...registeredUrls.map(value => new URL(value).origin),
+      ...registeredUrls.map(registeredOrigin),
       new URL(FACILITATOR_URL).origin,
       ...readOrigins(env, 'OUTBOUND_ALLOWED_ORIGINS'),
     ])],
