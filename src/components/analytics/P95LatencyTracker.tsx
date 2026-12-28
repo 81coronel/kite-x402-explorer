@@ -16,8 +16,8 @@ export const P95LatencyTracker: React.FC<P95LatencyTrackerProps> = ({
   metrics = [], initialWindowSize = 30,
 }) => {
   const windowSize = Number.isInteger(initialWindowSize) && initialWindowSize > 0 ? initialWindowSize : 30;
-  const observed = metrics.slice(-windowSize).map((m) => m.propagationTimeMs)
-    .filter((ms) => Number.isFinite(ms) && ms >= 0).sort((a, b) => a - b);
+  const observed = metrics.map((m) => m.propagationTimeMs)
+    .filter((ms) => Number.isFinite(ms) && ms >= 0).slice(-windowSize).sort((a, b) => a - b);
   const count = observed.length;
   // 用差值计算中位数并按项更新均值，避免大而有限的延迟相加溢出为 Infinity。
   const midLow = count ? observed[Math.floor((count - 1) / 2)] : 0;

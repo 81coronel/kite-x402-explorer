@@ -6,6 +6,8 @@
 
 export type GasSpeedTier = 'SLOW' | 'STANDARD' | 'FAST' | 'INSTANT';
 
+const GAS_SPEED_TIERS: readonly GasSpeedTier[] = ['SLOW', 'STANDARD', 'FAST', 'INSTANT'];
+
 export interface GasPriceRecommendation {
   network: string;
   speed: GasSpeedTier;
@@ -30,11 +32,18 @@ export class AgentGasStationOracle {
     ['kite-testnet', 5],
   ]);
 
+  private requireNetwork(network: string): void {
+    if (!this.networkBaseFeesGwei.has(network)) {
+      throw new RangeError('Unsupported gas network: ' + String(network));
+    }
+  }
+
   /**
    * Returns gas recommendations for all speed tiers on a network.
    */
   public getRecommendations(network: string = 'kite-mainnet'): GasPriceRecommendation[] {
-    const baseFee = this.networkBaseFeesGwei.get(network) ?? 15;
+    this.requireNetwork(network);
+    const baseFee = this.networkBaseFeesGwei.get(network)!;
 
     return [
       {
@@ -85,8 +94,11 @@ export class AgentGasStationOracle {
     if (typeof gasLimit !== 'bigint' || gasLimit < 0n || !Number.isFinite(nativeTokenPriceUsd) || nativeTokenPriceUsd < 0) {
       throw new RangeError('Gas limit and native price must be nonnegative finite inputs');
     }
+    if (!GAS_SPEED_TIERS.includes(speed)) {
+      throw new RangeError('Unsupported gas speed tier: ' + String(speed));
+    }
     const recs = this.getRecommendations(network);
-    const tier = recs.find((r) => r.speed === speed) ?? recs[1];
+    const tier = recs.find((r) => r.speed === speed)!;
 
     const maxFeeGwei = BigInt(tier.maxFeePerGasGwei);
     const totalGasWei = gasLimit * maxFeeGwei * 1_000_000_000n;
@@ -112,6 +124,7 @@ export class AgentGasStationOracle {
    * Updates base fee for a network based on recent block feedback.
    */
   public updateBaseFee(network: string, newBaseFeeGwei: number): void {
+    this.requireNetwork(network);
     if (!Number.isSafeInteger(newBaseFeeGwei)) {
       throw new Error('Base fee must be a finite safe integer in Gwei');
     }

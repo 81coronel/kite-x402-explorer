@@ -3,6 +3,15 @@ import { isAddress, keccak256, stringToHex } from 'viem';
 export type EscrowStatus = 'funded' | 'released' | 'disputed' | 'resolved' | 'refunded';
 export type VoteVerdict = 'release_to_provider' | 'refund_to_buyer';
 
+const HASH_PATTERN = /^0x[0-9a-fA-F]{64}$/;
+const VOTE_VERDICTS: readonly VoteVerdict[] = ['release_to_provider', 'refund_to_buyer'];
+
+function assertBytes32(value: unknown, label: string): void {
+  if (typeof value !== 'string' || !HASH_PATTERN.test(value)) {
+    throw new Error(`${label} must be a 32-byte hex value`);
+  }
+}
+
 export interface EscrowContract {
   escrowId: string;
   buyer: `0x${string}`;
@@ -77,6 +86,7 @@ export function createEscrowContract(params: {
   if (params.escrowAmountWei <= 0n) {
     throw new Error('Escrow amount must be positive');
   }
+  assertBytes32(params.taskSpecHash, 'Task spec hash');
   const fundingInput = { ...params, arbiters: [...params.arbiters] };
   if (!verifyFunding?.(fundingInput)) {
     throw new Error('Verified escrow funding required');
@@ -88,8 +98,17 @@ export function createEscrowContract(params: {
   }
 
   const createdAt = params.timestamp ?? Date.now();
+  if (!Number.isSafeInteger(createdAt) || createdAt < 0) {
+    throw new RangeError('Escrow creation timestamp must be a non-negative safe integer');
+  }
   const timeout = params.timeoutSeconds ?? 86400 * 3; // 3 days default
+  if (!Number.isSafeInteger(timeout) || timeout <= 0) {
+    throw new RangeError('Escrow timeout must be a positive safe integer of seconds');
+  }
   const timeoutDeadline = createdAt + timeout * 1000;
+  if (!Number.isSafeInteger(timeoutDeadline)) {
+    throw new RangeError('Escrow timeout deadline must be a safe integer');
+  }
   const escrowId = deriveEscrowId(params.buyer, params.provider, params.taskSpecHash, createdAt);
 
   return {
@@ -122,6 +141,10 @@ export function openEscrowDispute(
   if (escrow.status !== 'funded') {
     throw new Error(`Cannot dispute escrow in status: ${escrow.status}`);
   }
+  if (typeof params.disputeReason !== 'string' || params.disputeReason.trim().length === 0) {
+    throw new Error('Dispute reason must not be empty');
+  }
+  assertBytes32(params.evidenceHash, 'Evidence hash');
   const isParty =
     escrow.buyer.toLowerCase() === params.initiator.toLowerCase() ||
     escrow.provider.toLowerCase() === params.initiator.toLowerCase();
@@ -134,6 +157,9 @@ export function openEscrowDispute(
   }
 
   const now = params.timestamp ?? Date.now();
+  if (!Number.isSafeInteger(now) || now < 0) {
+    throw new RangeError('Dispute timestamp must be a non-negative safe integer');
+  }
   const disputeId = `disp-${keccak256(stringToHex(`dispute:${escrow.escrowId}:${now}`)).slice(2, 14)}`;
 
   const dispute: DisputeRecord = {
@@ -173,6 +199,9 @@ export function castArbitrationVote(
   }
   if (dispute.escrowId !== escrow.escrowId || dispute.resolvedVerdict) {
     throw new Error('Dispute does not match escrow or is already resolved');
+  }
+  if (!VOTE_VERDICTS.includes(verdict)) {
+    throw new Error(`Invalid arbitration verdict: ${String(verdict)}`);
   }
   if (!verifyVote?.(escrow, dispute, arbiter, verdict)) {
     throw new Error('Verified arbiter vote required');

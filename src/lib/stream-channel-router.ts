@@ -21,6 +21,7 @@ export interface StreamChannelState {
   recipient: `0x${string}`;
   currentNonce: number;
   totalCumulativeWei: bigint;
+  settledCumulativeWei: bigint;
   maxChannelCapacityWei: bigint;
   settlementThresholdWei: bigint;
   lastSettledAt: number;
@@ -43,12 +44,15 @@ export function openStreamChannel(
   payer: `0x${string}`,
   recipient: `0x${string}`,
   capacityWei: bigint,
-  thresholdWei: bigint = capacityWei / 2n
+  thresholdWei?: bigint
 ): StreamChannelState {
   if (capacityWei <= 0n) {
     throw new Error('Channel capacity must be positive');
   }
-  if (thresholdWei <= 0n || thresholdWei > capacityWei) {
+  // 1 单位容量时 capacityWei / 2n 会截断为 0，默认阈值至少为 1 才可触发结算。
+  const defaultThresholdWei = capacityWei / 2n > 0n ? capacityWei / 2n : 1n;
+  const threshold = thresholdWei ?? defaultThresholdWei;
+  if (threshold <= 0n || threshold > capacityWei) {
     throw new Error('Settlement threshold must be positive and within channel capacity');
   }
   return {
@@ -57,8 +61,9 @@ export function openStreamChannel(
     recipient,
     currentNonce: 0,
     totalCumulativeWei: 0n,
+    settledCumulativeWei: 0n,
     maxChannelCapacityWei: capacityWei,
-    settlementThresholdWei: thresholdWei,
+    settlementThresholdWei: threshold,
     lastSettledAt: Date.now(),
     isOpen: true,
   };
@@ -111,7 +116,9 @@ export function allocateStreamTicket(
  */
 export function shouldTriggerCheckpoint(channel: StreamChannelState): boolean {
   if (!channel.isOpen) return false;
-  return channel.totalCumulativeWei >= channel.settlementThresholdWei;
+  // 只有上次结算后的新增累计额达到阈值才触发下一次 checkpoint，
+  // 避免已结算金额反复触发，同时保留通道 lifetime 累计额用于容量上限。
+  return channel.totalCumulativeWei - channel.settledCumulativeWei >= channel.settlementThresholdWei;
 }
 
 /**
@@ -139,7 +146,9 @@ export function closeOrSettleChannel(
 
   const updatedChannel: StreamChannelState = {
     ...channel,
-    totalCumulativeWei: isFullClose ? 0n : 0n,
+    // 结算不重置 lifetime 累计额：后续 ticket 的 cumulativeWei 保持单调，
+    // 且整个通道生命周期内的总支出仍受 maxChannelCapacityWei 限制。
+    settledCumulativeWei: channel.totalCumulativeWei,
     lastSettledAt: Date.now(),
     isOpen: !isFullClose,
   };

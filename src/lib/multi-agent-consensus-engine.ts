@@ -13,6 +13,17 @@ export type ConsensusStatus =
   | 'consensus_failed'
   | 'expired';
 
+const EVM_ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/;
+const BYTES32_PATTERN = /^0x[0-9a-fA-F]{64}$/;
+
+function isValidNonZeroAddress(value: unknown): value is `0x${string}` {
+  return typeof value === 'string' && EVM_ADDRESS_PATTERN.test(value) && !/^0x0{40}$/i.test(value);
+}
+
+function isValidBytes32(value: unknown): value is `0x${string}` {
+  return typeof value === 'string' && BYTES32_PATTERN.test(value);
+}
+
 export interface AgentCommitment {
   agentAddress: `0x${string}`;
   resultHash: `0x${string}`;
@@ -57,6 +68,10 @@ export interface CreateProposalParams {
   currentTimestamp?: number;
 }
 
+function isTimestamp(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
 /**
  * Creates and initializes a new Multi-Agent Consensus proposal.
  */
@@ -76,7 +91,7 @@ export function createConsensusProposal(params: CreateProposalParams): Consensus
     throw new Error('Proposal ID must not be empty');
   }
 
-  if (!clientAddress || !clientAddress.startsWith('0x')) {
+  if (!isValidNonZeroAddress(clientAddress)) {
     throw new Error('Valid client EVM address required');
   }
 
@@ -84,16 +99,20 @@ export function createConsensusProposal(params: CreateProposalParams): Consensus
     throw new Error('Reward pool must be strictly positive');
   }
 
-  if (minNodes <= 0 || maxNodes < minNodes) {
+  if (!Number.isSafeInteger(minNodes) || !Number.isSafeInteger(maxNodes) || minNodes <= 0 || maxNodes < minNodes) {
     throw new Error('Invalid node bounds: minNodes must be >= 1 and maxNodes >= minNodes');
   }
 
-  if (quorumThreshold <= 0 || quorumThreshold > maxNodes) {
+  if (!Number.isSafeInteger(quorumThreshold) || quorumThreshold <= 0 || quorumThreshold > maxNodes) {
     throw new Error('Quorum threshold must be between 1 and maxNodes');
   }
 
-  if (durationSeconds <= 0) {
+  if (!isTimestamp(durationSeconds) || durationSeconds <= 0) {
     throw new Error('Duration must be positive');
+  }
+
+  if (!isTimestamp(currentTimestamp) || !Number.isSafeInteger(currentTimestamp + durationSeconds)) {
+    throw new Error('Invalid proposal timestamp or deadline');
   }
 
   return {
@@ -122,8 +141,11 @@ export function submitAgentCommitment(
     throw new Error(`Cannot submit commitment: proposal is in '${proposal.status}' state`);
   }
 
+  if (!isTimestamp(currentTimestamp)) {
+    throw new Error('Invalid commitment timestamp');
+  }
+
   if (currentTimestamp > proposal.deadlineTimestamp) {
-    proposal.status = 'expired';
     throw new Error('Consensus proposal deadline has expired');
   }
 
@@ -131,11 +153,11 @@ export function submitAgentCommitment(
     throw new Error(`Maximum node participation limit (${proposal.maxNodes}) reached`);
   }
 
-  if (!commitment.agentAddress || !commitment.agentAddress.startsWith('0x')) {
+  if (!isValidNonZeroAddress(commitment.agentAddress)) {
     throw new Error('Invalid agent EVM address');
   }
 
-  if (!commitment.resultHash || !commitment.resultHash.startsWith('0x')) {
+  if (!isValidBytes32(commitment.resultHash)) {
     throw new Error('Invalid cryptographic result hash');
   }
 
@@ -176,6 +198,10 @@ export function evaluateConsensus(
 ): { proposal: ConsensusProposal; result: ConsensusResult } {
   if (proposal.status === 'consensus_reached' || proposal.status === 'consensus_failed') {
     throw new Error(`Proposal has already been finalized with status '${proposal.status}'`);
+  }
+
+  if (!isTimestamp(currentTimestamp) || !isTimestamp(proposal.deadlineTimestamp)) {
+    throw new Error('Invalid evaluation timestamp or deadline');
   }
 
   const isExpired = currentTimestamp > proposal.deadlineTimestamp;
