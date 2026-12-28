@@ -77,6 +77,22 @@ export function allocateStreamTicket(
   if (!channel.isOpen) {
     throw new Error(`Cannot allocate ticket on closed stream channel ${channel.channelId}`);
   }
+  const state = channel as StreamChannelState & { settledCumulativeWei?: unknown };
+  const settledCumulativeWei = state.settledCumulativeWei;
+  if (!Number.isSafeInteger(channel.currentNonce) || channel.currentNonce < 0 ||
+      typeof channel.maxChannelCapacityWei !== 'bigint' || channel.maxChannelCapacityWei <= 0n ||
+      typeof channel.settlementThresholdWei !== 'bigint' || channel.settlementThresholdWei <= 0n ||
+      channel.settlementThresholdWei > channel.maxChannelCapacityWei ||
+      typeof channel.totalCumulativeWei !== 'bigint' || channel.totalCumulativeWei < 0n ||
+      channel.totalCumulativeWei > channel.maxChannelCapacityWei ||
+      (settledCumulativeWei !== undefined &&
+        (typeof settledCumulativeWei !== 'bigint' || settledCumulativeWei < 0n ||
+          settledCumulativeWei > channel.totalCumulativeWei))) {
+    throw new Error('Invalid stream channel accounting state');
+  }
+  if (channel.currentNonce >= Number.MAX_SAFE_INTEGER) {
+    throw new Error('Stream ticket nonce exceeds the supported range');
+  }
 
   const newNonce = channel.currentNonce + 1;
   const newCumulativeWei = channel.totalCumulativeWei + chunkCostWei;
