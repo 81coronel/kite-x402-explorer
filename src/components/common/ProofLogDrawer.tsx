@@ -68,6 +68,7 @@ export const ProofLogDrawer: React.FC<ProofLogDrawerProps> = ({ isOpen, onClose 
   const [searchQuery, setSearchQuery] = useState('');
   const [importStatus, setImportStatus] = useState<{ message: string; invalid: number } | null>(null);
   const [readFailed, setReadFailed] = useState(false);
+  const [deletionError, setDeletionError] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
 
   const searchInputRef = React.useRef<HTMLInputElement>(null);
@@ -157,6 +158,7 @@ export const ProofLogDrawer: React.FC<ProofLogDrawerProps> = ({ isOpen, onClose 
 
   useEffect(() => {
     const dialog = dialogRef.current;
+    if (!isOpen) setDeletionError(null);
     if (!isOpen || !dialog) return;
     // 原生模态隔离背景焦点；清理同时覆盖关闭和StrictMode重挂载，不改日志状态。
     dialog.showModal();
@@ -342,7 +344,8 @@ export const ProofLogDrawer: React.FC<ProofLogDrawerProps> = ({ isOpen, onClose 
                 <button
                   onClick={() => {
                     if (window.confirm('Are you sure you want to clear all proof history?')) {
-                      clearAllProofs();
+                      setDeletionError(null);
+                      clearAllProofs(() => setDeletionError('Could not clear proof history. Check browser storage and try again.'));
                     }
                   }}
                   style={{
@@ -396,6 +399,7 @@ export const ProofLogDrawer: React.FC<ProofLogDrawerProps> = ({ isOpen, onClose 
             background: 'rgba(0, 0, 0, 0.2)',
           }}
         >
+          {deletionError && <p role="alert" style={{ color: 'var(--accent-rose)' }}>{deletionError}</p>}
           {exportError && <p role="alert" style={{ color: 'var(--accent-rose)' }}>{exportError}</p>}
           {readFailed && (
             <p role="alert" style={{ color: 'var(--accent-rose)' }}>
@@ -807,7 +811,10 @@ export const ProofLogDrawer: React.FC<ProofLogDrawerProps> = ({ isOpen, onClose 
                           </div>
 
                           <button
-                            onClick={() => deleteProof(proof.id)}
+                            onClick={() => {
+                              setDeletionError(null);
+                              deleteProof(proof.id, () => setDeletionError('Could not delete this proof. Check browser storage and try again.'));
+                            }}
                             style={{
                               background: 'none',
                               border: 'none',
