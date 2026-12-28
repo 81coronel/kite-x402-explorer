@@ -542,7 +542,22 @@ export const ProofLogDrawer: React.FC<ProofLogDrawerProps> = ({ isOpen, onClose 
                 {statusFilters[st]}
               </button>
             ))}
-            {proofs.length > 0 && (filterStatus !== 'all' || searchQuery.trim() !== '' || dateFilter.active) && (
+            {proofs.length > 0 && (filterStatus !== 'all' || searchQuery !== '' || dateFilter.range.period !== 'all') && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ fontSize: '0.78rem', padding: '0.4rem 0.75rem' }}
+                onClick={() => {
+                  setSearchQuery('');
+                  setFilterStatus('all');
+                  dateFilter.setRange({ period: 'all', from: '', to: '' });
+                  searchInputRef.current?.focus();
+                }}
+              >
+                Reset proof filters
+              </button>
+            )}
+            {proofs.length > 0 && (filterStatus !== 'all' || q !== '' || dateFilter.active) && (
               <button
                 type="button"
                 className="btn btn-secondary"
@@ -571,23 +586,10 @@ export const ProofLogDrawer: React.FC<ProofLogDrawerProps> = ({ isOpen, onClose 
               <div style={{ fontSize: '1rem', color: 'var(--text-primary)', marginBottom: '0.5rem' }}>
                 {proofs.length === 0 ? 'No Payment Proofs Found' : 'No proofs match these filters'}
               </div>
-              {proofs.length === 0 ? (
+              {proofs.length === 0 && (
                 <p style={{ fontSize: '0.82rem', maxWidth: '360px', margin: '0 auto' }}>
                   Run an interactive request in the x402 Playground to generate local payment records. Reported settlement is not independently verified here.
                 </p>
-              ) : (
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setFilterStatus('all');
-                    dateFilter.setRange({ period: 'all', from: '', to: '' });
-                    searchInputRef.current?.focus();
-                  }}
-                >
-                  Reset proof filters
-                </button>
               )}
             </div>
           ) : (
