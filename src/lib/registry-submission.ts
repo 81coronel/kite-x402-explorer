@@ -20,7 +20,7 @@ export function validateSubmission(manifest: ServiceManifest): ValidationResult 
 function cell(value: string): string {
   return value
     .replace(/\\/g, '\\\\')
-    .replace(/\r?\n/g, ' ')
+    .replace(/\r\n?|\n/g, ' ')
     .replace(/\|/g, '\\|');
 }
 
