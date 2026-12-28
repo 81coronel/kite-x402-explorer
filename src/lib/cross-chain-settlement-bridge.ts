@@ -62,6 +62,10 @@ export function calculateBridgeRouteQuote(params: {
   sourceAmountWei: bigint;
   feeBps?: number;
 }): BridgeRouteQuote {
+  if (!Number.isSafeInteger(params.sourceChainId) || params.sourceChainId <= 0 ||
+      !Number.isSafeInteger(params.destinationChainId) || params.destinationChainId <= 0) {
+    throw new Error('Bridge chain IDs must be positive safe integers');
+  }
   if (params.sourceAmountWei <= 0n) {
     throw new Error('Source amount must be positive');
   }
