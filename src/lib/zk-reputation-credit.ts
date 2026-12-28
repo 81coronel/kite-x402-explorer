@@ -48,7 +48,7 @@ export function evaluateAgentCreditLine(
     && currentTimestamp >= proof.issuedAtTimestamp && currentTimestamp <= proof.expiresAtTimestamp;
   // 外部验证器在遇到损坏的证明时可能抛异常；验证失败应返回未验证档案，而不是让信用评估崩溃。
   let verified = false;
-  if (validScore && validWindow && options.verifyAttestation) {
+  if (validScore && validWindow && isNonZeroCreditAddress(proof.agentAddress) && options.verifyAttestation) {
     try {
       verified = options.verifyAttestation({ ...proof }) === true;
     } catch {
@@ -106,6 +106,7 @@ export function consumeCredit(
   if (invoiceAmountWei === 0n) return profile;
   // 评估时有效的证明可能已过期；每次正额提款都须重新检查本地额度的有效状态。
   if (!profile.isEligibleForPostSettlement) throw new Error('Credit profile is not eligible');
+  assertValidCreditProfileAddress(profile);
   if (!Number.isSafeInteger(profile.expiresAtTimestamp) || Math.floor(Date.now() / 1000) > profile.expiresAtTimestamp) {
     throw new Error('Credit profile has expired');
   }
@@ -138,10 +139,26 @@ export function settleCreditDebt(
   const actualSettled = settledAmountWei > profile.utilizedCreditWei ? profile.utilizedCreditWei : settledAmountWei;
   const newUtilized = profile.utilizedCreditWei - actualSettled;
   const newAvailable = profile.maxCreditLimitWei - newUtilized;
+  assertValidCreditProfileAddress(profile);
 
   return {
     ...profile,
     utilizedCreditWei: newUtilized,
     availableCreditWei: newAvailable,
   };
+}
+
+const CREDIT_EVM_ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/;
+const CREDIT_ZERO_ADDRESS_PATTERN = /^0x0{40}$/i;
+
+function isNonZeroCreditAddress(value: unknown): value is `0x${string}` {
+  return typeof value === 'string' &&
+    CREDIT_EVM_ADDRESS_PATTERN.test(value) &&
+    !CREDIT_ZERO_ADDRESS_PATTERN.test(value);
+}
+
+function assertValidCreditProfileAddress(profile: CreditLineProfile): void {
+  if (!isNonZeroCreditAddress(profile.agentAddress)) {
+    throw new Error('Credit profile agent address must be a valid nonzero EVM address');
+  }
 }
