@@ -247,3 +247,38 @@ test('the inspector hides a demo response that echoes the signed request', async
   await expect(page.getByText(/Response hidden because it contains signing data/)).toBeVisible();
   expect(await page.content()).not.toContain('echo-fixture');
 });
+
+test('invalid server challenges keep signing disabled and allow a fresh demo request', async ({ page }) => {
+  await startPlayground(page);
+  const send = page.getByRole('button', { name: '1. Send Call (No Auth)' });
+  const sign = page.getByRole('button', { name: '2. Sign Authorization' });
+  const alert = page.getByRole('alert').filter({ hasText: 'Challenge rejected' });
+  for (const invalid of ['missing', 'scheme', 'status']) {
+    await page.route('**/api/mock-x402/**', async route => {
+      const response = await route.fetch();
+      const headers: Record<string, string> = { 'payment-required': response.headers()['payment-required'] };
+      const payload = JSON.parse(Buffer.from(headers['payment-required'], 'base64').toString());
+      if (invalid === 'missing') delete headers['payment-required'];
+      if (invalid === 'scheme') {
+        payload.accepts[0].scheme = 'unsupported';
+        headers['payment-required'] = Buffer.from(JSON.stringify(payload)).toString('base64');
+      }
+      await route.fulfill({ status: invalid === 'status' ? 200 : 402, headers, body: '{}' });
+    }, { times: 1 });
+    await send.click();
+    await expect(alert).toBeVisible();
+    await expect(sign).toBeDisabled();
+    await expect(send).toBeEnabled();
+  }
+  await send.click();
+  await expect(alert).toBeHidden();
+  await expect(sign).toBeEnabled();
+});
+
+test('a failed connection can still use the validated offline demo', async ({ page }) => {
+  await startPlayground(page);
+  await page.route('**/api/mock-x402/**', route => route.abort(), { times: 1 });
+  await page.getByRole('button', { name: '1. Send Call (No Auth)' }).click();
+  await expect(page.getByText(/This offline demo requests a simulated authorization/)).toBeVisible();
+  await expect(page.getByRole('button', { name: '2. Sign Authorization' })).toBeEnabled();
+});

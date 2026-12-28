@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import type { ServiceManifest, ServiceEndpoint } from '../../types/service.js';
-import { decodePaymentRequiredHeader } from '../../lib/x402-decoder.js';
+import { analyze402Challenge, analyzeChallengePayload } from '../../lib/challenge-parser.js';
 import type { X402ChallengePayload } from '../../types/x402.js';
 import { WalletConnector, type WalletSigner } from './WalletConnector.js';
 import { ProtocolVisualizer } from './ProtocolVisualizer.js';
@@ -81,6 +81,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
   const [responseBody, setResponseBody] = useState<string>('');
   const [errorMode, setErrorMode] = useState<'none' | 'upstream-502' | 'expired-sig'>('none');
   const [auditVerdict, setAuditVerdict] = useState<SecurityAuditVerdict | null>(null);
+  const [challengeError, setChallengeError] = useState<string | null>(null);
   const [challengeSource, setChallengeSource] = useState<'server' | 'fallback' | null>(null);
 
   const handleServiceChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -115,6 +116,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
     setResponseBody('');
     setAuditVerdict(null);
     setChallengeSource(null);
+    setChallengeError(null);
   }, []);
 
   const selectedTarget = targetKey(initialService, initialEndpoint);
@@ -143,55 +145,48 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
   const handleTriggerInitialRequest = async () => {
     const isCurrent = beginOperation();
     setLoading(true);
+    setChallengeError(null);
+    setResponseStatus(null);
+    setResponseBody('');
     const t0 = performance.now();
     try {
       const mockUrl = `/api/mock-x402/${currentService.name}${currentEndpoint.path}`;
+      // Only a failed connection may use the offline demo. Never replace a rejected offer.
       const res = await fetch(mockUrl, {
         method: currentEndpoint.method,
         headers: { Accept: 'application/json' },
-      });
+      }).catch(() => null);
       if (!isCurrent()) return;
 
-      const header402 = res.headers.get('payment-required') || res.headers.get('PAYMENT-REQUIRED');
-      if (header402) {
-        setChallengeSource('server');
-        const decoded = decodePaymentRequiredHeader(header402);
-        setChallengePayload(decoded);
-        if (decoded?.accepts && decoded.accepts[0]) {
-          const verdict = auditX402ChallengeTarget(decoded.accepts[0]);
-          setAuditVerdict(verdict);
-        }
-        setResponseStatus(res.status);
-        const body = await res.json().catch(() => ({}));
-        if (isCurrent()) setResponseBody(JSON.stringify(body, null, 2));
-      } else {
-        throw new Error('No payment-required header received');
+      if (res && res.status !== 402) {
+        setChallengeError(`Expected HTTP 402 but received HTTP ${res.status}.`);
+        return;
       }
-    } catch {
-      if (!isCurrent()) return;
-      // Offline fallback: generate conforming 402 challenge
-      setChallengeSource('fallback');
-      // Same endpoint-priced challenge the server simulator issues.
-      const fallbackChallenge: X402ChallengePayload = buildDemoChallenge(currentService, currentEndpoint);
-      setChallengePayload(fallbackChallenge);
-      const verdict = auditX402ChallengeTarget(fallbackChallenge.accepts[0]);
-      setAuditVerdict(verdict);
       setResponseStatus(402);
-      setResponseBody(
-        JSON.stringify(
-          {
-            error: 'Payment Required',
-            message: `This offline demo requests a simulated authorization of $${currentEndpoint.price_usd}. No on-chain settlement occurs.`,
-          },
-          null,
-          2
-        )
-      );
+      const report = res
+        ? analyze402Challenge(res.headers.get('payment-required') ?? '')
+        : analyzeChallengePayload(buildDemoChallenge(currentService, currentEndpoint));
+      if (!report?.valid) {
+        setChallengeError(report?.error ?? 'Missing or malformed PAYMENT-REQUIRED header.');
+        return;
+      }
+
+      const body = res ? await res.json().catch(() => ({})) : {
+        error: 'Payment Required',
+        message: `This offline demo requests a simulated authorization of $${currentEndpoint.price_usd}. No on-chain settlement occurs.`,
+      };
+      if (!isCurrent()) return;
+      setAuditVerdict(auditX402ChallengeTarget(report.selectedAccept));
+      setResponseBody(JSON.stringify(body, null, 2));
+      setChallengePayload({ x402Version: report.version, accepts: [report.selectedAccept] });
+      setChallengeSource(res ? 'server' : 'fallback');
+      setStep(2);
+    } catch {
+      if (isCurrent()) setChallengeError('Could not validate the demo challenge.');
     } finally {
       if (isCurrent()) {
         const probeElapsed = Math.round(performance.now() - t0);
         setLatencyTimers((prev) => ({ ...prev, probeMs: probeElapsed }));
-        setStep(2);
         setLoading(false);
       }
     }
@@ -622,6 +617,11 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
           >
             {loading && step === 1 ? 'Calling...' : '1. Send Call (No Auth)'}
           </button>
+          {challengeError && (
+            <p role="alert" style={{ color: 'var(--accent-rose)', fontSize: '0.85rem' }}>
+              Challenge rejected. {challengeError}
+            </p>
+          )}
         </div>
 
         {/* Step 2 Card */}
@@ -645,7 +645,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
           <button
             className="btn btn-secondary"
             onClick={handleSignAuthorization}
-            disabled={step !== 2 || loading || !activeSigner}
+            disabled={step !== 2 || loading || !activeSigner || !challengePayload}
             style={{
               width: '100%',
               fontSize: '0.82rem',
