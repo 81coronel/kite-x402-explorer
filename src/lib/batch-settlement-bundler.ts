@@ -289,10 +289,20 @@ export function createSettlementBundle(params: {
   }
 
   const seenNonces = new Set<string>();
+  const seenReceiptIds = new Set<string>();
   let totalVolume = 0n;
   const receiptHashes: `0x${string}`[] = [];
 
   for (const receipt of receipts) {
+    // Proof lookup is by receiptId, so a blank or repeated id makes inclusion proofs ambiguous.
+    if (typeof receipt.receiptId !== 'string' || receipt.receiptId.trim() === '') {
+      throw new Error(`Invalid receipt ID: ${receipt.receiptId}`);
+    }
+    if (seenReceiptIds.has(receipt.receiptId)) {
+      throw new Error(`Duplicate receipt ID detected within bundle: ${receipt.receiptId}`);
+    }
+    seenReceiptIds.add(receipt.receiptId);
+
     if (receipt.tokenAddress.toLowerCase() !== tokenAddress.toLowerCase()) {
       throw new Error(
         `Token mismatch: receipt ${receipt.receiptId} has token ${receipt.tokenAddress}, expected ${tokenAddress}`
