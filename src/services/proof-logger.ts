@@ -88,7 +88,10 @@ const newestFirst = (a: PaymentProofRecord, b: PaymentProofRecord) => Date.parse
  * importing old receipts never pushes out newer local ones. `skipped` counts new records that
  * were not kept because they are older than all retained records.
  */
-export function importProofs(incoming: PaymentProofRecord[]): { added: number; skipped: number; total: number; error?: string } {
+export function importProofs(
+  incoming: PaymentProofRecord[],
+  confirmRemoval?: (count: number) => boolean,
+): { added: number; skipped: number; total: number; error?: string; cancelled?: boolean } {
   if (!incoming || incoming.length === 0) {
     return { added: 0, skipped: 0, total: getStoredProofs().length };
   }
@@ -113,6 +116,17 @@ export function importProofs(incoming: PaymentProofRecord[]): { added: number; s
   const kept = new Set(updated.map((p) => p.id));
   const added = newRecords.filter((p) => kept.has(p.id)).length;
   const skipped = newRecords.length - added;
+
+  const removed = current.length + added - updated.length;
+  if (removed > 0 && confirmRemoval) {
+    const unchanged = { added: 0, skipped: 0, total: current.length };
+    if (!confirmRemoval(removed)) return { ...unchanged, cancelled: true };
+    // Another tab may have changed the history while the prompt was open.
+    const latest = readProofSnapshot();
+    if (latest === null || JSON.stringify(latest) !== JSON.stringify(current)) {
+      return { ...unchanged, error: 'Could not verify unchanged proof history. Review your records and retry the import.' };
+    }
+  }
 
   if (added > 0) {
     try {

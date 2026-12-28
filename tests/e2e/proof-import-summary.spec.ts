@@ -44,6 +44,22 @@ test('proof import distinguishes invalid entries, duplicate IDs and older record
   expect(await failure).toContain('No valid x402 payment proof records');
   await expect(status).toHaveCount(0);
 
+  const newer = { ...proof, id: 'newer', timestamp: '2026-12-02T00:00:00Z' };
+  const before = await storedIds();
+  const cancel = page.waitForEvent('dialog').then(async dialog => {
+    await dialog.dismiss();
+    return dialog.message();
+  });
+  await upload([newer, newer, older]);
+  expect(await cancel).toContain('remove 1 existing local proof record.');
+  await expect(drawer.getByRole('status')).toHaveText('Import cancelled.');
+  expect(await storedIds()).toEqual(before);
+
+  page.once('dialog', dialog => dialog.accept());
+  await upload([newer, newer, older]);
+  await expect(status).toContainText('Imported 1 new proof record.');
+  expect(await storedIds()).toEqual([newer.id, ...before.slice(0, -1)]);
+
   // A blocked write is a storage failure, even when the log is full.
   await page.evaluate(() => {
     const write = Storage.prototype.setItem;
@@ -52,7 +68,8 @@ test('proof import distinguishes invalid entries, duplicate IDs and older record
       write.call(this, key, value);
     };
   });
-  const blocked = page.waitForEvent('dialog').then(async dialog => {
+  page.once('dialog', dialog => dialog.accept());
+  const blocked = page.waitForEvent('dialog', dialog => dialog.type() === 'alert').then(async dialog => {
     await dialog.accept();
     return dialog.message();
   });
