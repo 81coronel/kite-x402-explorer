@@ -187,3 +187,38 @@ test('a tool name too long for function calling is cut to 64 characters and stay
   for (const tool of tools) assert.match(tool.name, TOOL_NAME);
   assert.notEqual(tools[0].name, tools[1].name);
 });
+
+async function generatedNames(paths: string[]) {
+  const svc = service({ endpoints: paths.map((path) => endpoint({ path })) });
+  const names: Record<string, string> = {};
+  const exports = new Set<string>();
+  for (const ep of svc.endpoints) {
+    const code = buildAgentToolSnippet(svc, ep);
+    const { tool } = await loadTool(code, paymentRequired);
+    assert.match(tool.name, TOOL_NAME);
+    names[ep.path] = tool.name;
+    const identifier = /export const (\w+) =/.exec(code)?.[1];
+    assert.ok(identifier);
+    exports.add(identifier);
+  }
+  assert.equal(new Set(Object.values(names)).size, paths.length);
+  assert.equal(exports.size, paths.length);
+  return names;
+}
+
+test('normalized paths and numeric export segments stay distinct in either order', async () => {
+  const paths = ['/v1/user-info', '/v1/user/info', '/v1/user_info', '/v1/user1', '/v1/user/1', '/v1/demo'];
+  const names = await generatedNames(paths);
+  assert.equal(names['/v1/demo'], 'demo_service_get_demo');
+  assert.deepEqual(await generatedNames([...paths].reverse()), names);
+
+  // A real endpoint can already own the would-be suffixed name.
+  const taken = names[paths[0]];
+  const extra = '/v1/' + taken.slice('demo_service_get_'.length);
+  assert.equal((await generatedNames([...paths, extra]))[extra], taken);
+});
+
+test('long paths that normalize identically remain distinct after truncation', async () => {
+  const prefix = '/v1/' + 'reports/'.repeat(8);
+  await generatedNames([prefix + 'by-day', prefix + 'by/day']);
+});

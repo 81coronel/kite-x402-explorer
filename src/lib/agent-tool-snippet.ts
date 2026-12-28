@@ -34,7 +34,7 @@ function shortHash(text: string): string {
  * given two endpoints of one service gets two distinct tools.
  * e.g. open-meteo-weather + GET /v1/elevation -> open_meteo_weather_get_elevation
  */
-export function agentToolName(service: ServiceManifest, endpoint: ServiceEndpoint): string {
+function baseToolName(service: ServiceManifest, endpoint: ServiceEndpoint): string {
   const path = endpoint.path.replace(/^\/v1\/?/, '');
   const name = [service.name, endpoint.method, path]
     .join('_')
@@ -49,12 +49,37 @@ function agentToolExportName(toolName: string): string {
   return `kite${toolName.split('_').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join('')}Tool`;
 }
 
+/** Reserve ordinary exports first: even distinct names like user1 and user_1 export as User1. */
+export function agentToolName(service: ServiceManifest, endpoint: ServiceEndpoint): string {
+  const base = baseToolName(service, endpoint);
+  const target = agentToolExportName(base);
+  const used = new Set<string>();
+  const routes = new Set<string>();
+  const route = `${endpoint.method} ${endpoint.path}`;
+  for (const other of service.endpoints) {
+    const identifier = agentToolExportName(baseToolName(service, other));
+    used.add(identifier);
+    if (identifier === target) routes.add(`${other.method} ${other.path}`);
+  }
+  routes.delete(route);
+  if (!routes.size) return base;
+
+  // A normalized name can also be an existing endpoint's natural name.
+  const prefix = base.slice(0, TOOL_NAME_MAX - 9).replace(/_+$/, '');
+  let name = `${prefix}_${shortHash(route)}`;
+  for (let i = 1; used.has(agentToolExportName(name)); i++) {
+    name = `${prefix}_${shortHash(route + ':' + i)}`;
+  }
+  return name;
+}
+
 /**
  * A self-contained agent tool definition. execute() calls the endpoint and,
  * on HTTP 402, returns the decoded PAYMENT-REQUIRED terms. Like the other
  * generated snippets it never signs or pays.
  */
 export function buildAgentToolSnippet(service: ServiceManifest, endpoint: ServiceEndpoint): string {
+  const toolName = agentToolName(service, endpoint);
   const { fullUrl, tokenSymbol } = snippetContext(service, endpoint);
   const { keys, inBody } = argumentShape(endpoint);
   const method = endpoint.method.toUpperCase();
@@ -80,8 +105,8 @@ function decodePaymentRequired(header: string): unknown {
   return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
 }
 
-export const ${agentToolExportName(agentToolName(service, endpoint))} = {
-  name: ${JSON.stringify(agentToolName(service, endpoint))},
+export const ${agentToolExportName(toolName)} = {
+  name: ${JSON.stringify(toolName)},
   description: ${JSON.stringify(`${endpoint.summary} (${method} ${endpoint.path} on ${service.display_name}: ${service.description}) Listed price: $${endpoint.price_usd} (${tokenSymbol}).`)},
   parameters: {
     type: "object",
