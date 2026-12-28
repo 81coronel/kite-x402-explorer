@@ -38,6 +38,25 @@ export function calculateSwarmBountySplit(
   allocations: AgentBudgetAllocation[],
   assetDecimals: number = 18
 ): SwarmSplitResult {
+  if (typeof totalBountyUnits !== 'bigint') {
+    return {
+      totalAmountUnits: 0n,
+      totalDustRefundUnits: 0n,
+      shares: [],
+      isValid: false,
+      error: 'Bounty amount must be a bigint',
+    };
+  }
+  if (!Array.isArray(allocations) ||
+      allocations.some((a) => !a || typeof a !== 'object' || Array.isArray(a))) {
+    return {
+      totalAmountUnits: totalBountyUnits,
+      totalDustRefundUnits: 0n,
+      shares: [],
+      isValid: false,
+      error: 'Allocations must be an array of agent budget objects',
+    };
+  }
   // ERC-20 decimals 是 uint8；拒绝无效元数据，避免格式化抛异常或构造失真的单位。
   if (!Number.isInteger(assetDecimals) || assetDecimals < 0 || assetDecimals > 255) {
     return { totalAmountUnits: totalBountyUnits, totalDustRefundUnits: 0n, shares: [],
