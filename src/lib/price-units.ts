@@ -8,9 +8,14 @@
  * more fractional digits than the token can represent.
  */
 export function usdToAtomicUnits(priceUsd: string, decimals: number): string | null {
+  if (!isValidDecimals(decimals)) return null;
   const match = /^(\d+)(?:\.(\d+))?$/.exec(priceUsd.trim());
-  if (!match || !Number.isInteger(decimals) || decimals < 0 || decimals > 255) return null;
+  if (!match) return null;
   const [, whole, fraction = ''] = match;
   if (fraction.length > decimals) return null;
   return BigInt(whole + fraction.padEnd(decimals, '0')).toString();
+}
+
+function isValidDecimals(decimals: number): boolean {
+  return Number.isInteger(decimals) && decimals >= 0 && decimals <= 255;
 }
