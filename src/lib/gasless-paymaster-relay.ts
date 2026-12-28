@@ -66,6 +66,8 @@ export function createPaymasterPool(params: {
 }, verifyFunding?: (params: { poolId: string; sponsor: string; initialDepositWei: bigint }) => boolean): SponsorshipPool {
   // 安装条款与验证使用同一快照，嵌套策略数组也不能被回调改写。
   params = structuredClone(params);
+  const policyError = paymasterPolicyError(params.policy);
+  if (policyError) throw new Error(policyError);
   if (!params.poolId || params.poolId.trim() === '') {
     throw new Error('poolId must not be empty');
   }
@@ -149,6 +151,10 @@ export function validateSponsorshipEligibility(
     return { eligible: false, reason: `token ${request.token} not supported by paymaster policy` };
   }
 
+  const policyError = paymasterPolicyError(pool.policy);
+  if (policyError) {
+    return { eligible: false, reason: `sponsorship policy is invalid: ${policyError}` };
+  }
   if (request.estimatedGas > pool.policy.maxGasLimitPerTx) {
     return { eligible: false, reason: `estimated gas ${request.estimatedGas} exceeds max limit ${pool.policy.maxGasLimitPerTx}` };
   }
@@ -248,4 +254,38 @@ export function getPaymasterMetrics(pools: SponsorshipPool[]): PaymasterMetrics 
     totalSpentWei: totalSpent,
     activeSponsors: sponsors.size,
   };
+}
+
+const POLICY_ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/;
+const POLICY_ZERO_ADDRESS_PATTERN = /^0x0{40}$/i;
+
+function isValidPolicyAddress(value: unknown): value is string {
+  return typeof value === 'string' &&
+    POLICY_ADDRESS_PATTERN.test(value) &&
+    !POLICY_ZERO_ADDRESS_PATTERN.test(value);
+}
+
+function paymasterPolicyError(policy: unknown): string | null {
+  if (!policy || typeof policy !== 'object' || Array.isArray(policy)) {
+    return 'policy must be an object';
+  }
+  const candidate = policy as Partial<PaymasterPolicy>;
+  if (typeof candidate.maxGasLimitPerTx !== 'bigint' || candidate.maxGasLimitPerTx <= 0n) {
+    return 'maxGasLimitPerTx must be a positive bigint';
+  }
+  if (typeof candidate.dailyAgentGasCapWei !== 'bigint' || candidate.dailyAgentGasCapWei < 0n) {
+    return 'dailyAgentGasCapWei must be a non-negative bigint';
+  }
+  if (!Array.isArray(candidate.allowedTokens) || candidate.allowedTokens.some((token) => !isValidPolicyAddress(token))) {
+    return 'allowedTokens must contain valid non-zero addresses';
+  }
+  for (const [label, agents] of [
+    ['whitelistedAgents', candidate.whitelistedAgents],
+    ['blacklistedAgents', candidate.blacklistedAgents],
+  ] as const) {
+    if (agents !== undefined && (!Array.isArray(agents) || agents.some((agent) => !isValidPolicyAddress(agent)))) {
+      return `${label} must contain valid non-zero addresses`;
+    }
+  }
+  return null;
 }
