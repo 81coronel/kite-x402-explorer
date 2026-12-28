@@ -271,3 +271,26 @@ test('Rust adds the JSON Accept default only when the example omits Accept', () 
   }
   assert.match(buildRustSnippet(service(), endpoint()), /\.header\(reqwest::header::ACCEPT, "application\/json"\)/);
 });
+
+test('Go rejects missing or empty 402 challenge headers before decoding', () => {
+  const code = buildGoSnippet(service(), endpoint()).replace(/\s+/g, ' ');
+  assert.ok(code.includes([
+    'if resp.StatusCode == http.StatusPaymentRequired {',
+    'rawChallenge := resp.Header.Get("PAYMENT-REQUIRED")',
+    'if rawChallenge == "" {',
+    'panic("402 response without a PAYMENT-REQUIRED header")',
+    '}',
+    'decoded, err := base64.StdEncoding.DecodeString(rawChallenge)',
+  ].join(' ')));
+});
+
+test('Rust rejects missing or empty 402 challenge headers before decoding', () => {
+  const code = buildRustSnippet(service(), endpoint()).replace(/\s+/g, ' ');
+  assert.ok(code.includes([
+    'if res.status() == reqwest::StatusCode::PAYMENT_REQUIRED {',
+    'let challenge_header = res.headers().get("PAYMENT-REQUIRED")',
+    '.filter(|value| !value.is_empty())',
+    '.ok_or("402 response without a PAYMENT-REQUIRED header")?;',
+    'let decoded = BASE64.decode(challenge_header.as_bytes())?;',
+  ].join(' ')));
+});
