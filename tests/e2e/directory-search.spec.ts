@@ -7,16 +7,20 @@ test('clearing directory search keeps keyboard focus and category filters', asyn
   const search = page.getByRole('textbox', { name: 'Search services' });
   const weather = page.getByRole('group', { name: 'Category filters' })
     .getByRole('button', { name: 'Weather' });
+  await expect(page.getByRole('button', { name: 'Clear', exact: true })).toBeHidden();
   await weather.click();
   await search.fill('forecast');
   await search.press('Tab');
   const clear = page.getByRole('button', { name: 'Clear', exact: true });
+  await expect(clear).toBeVisible();
   await expect(clear).toBeFocused();
   await clear.press('Enter');
   await expect(search).toHaveValue('');
   await expect(search).toBeFocused();
+  await expect(clear).toBeHidden();
   await page.keyboard.type('rain');
   await expect(search).toHaveValue('rain');
+  await expect(clear).toBeVisible();
   await search.press('Escape');
   await expect(search).toHaveValue('');
   await expect(search).toBeFocused();
