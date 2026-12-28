@@ -52,6 +52,20 @@ export function isValidAddress(address: string): boolean {
   return /^0x[0-9a-fA-F]{40}$/.test(address) && !/^0x0{40}$/i.test(address);
 }
 
+function isValidStoredAllowance(allowance: DelegatedAllowanceConfig): boolean {
+  if (typeof allowance.sessionId !== 'string' || allowance.sessionId.trim().length === 0) return false;
+  if (typeof allowance.granter !== 'string' || !isValidAddress(allowance.granter)) return false;
+  if (typeof allowance.delegateAgent !== 'string' || !isValidAddress(allowance.delegateAgent)) return false;
+  if (allowance.granter.toLowerCase() === allowance.delegateAgent.toLowerCase()) return false;
+  if (typeof allowance.totalAllowanceUnits !== 'bigint' || typeof allowance.spentUnits !== 'bigint') return false;
+  if (typeof allowance.isRevoked !== 'boolean') return false;
+  if (allowance.allowedRecipients !== undefined &&
+      (!Array.isArray(allowance.allowedRecipients) ||
+       !allowance.allowedRecipients.every(
+         (recipient) => typeof recipient === 'string' && isValidAddress(recipient)))) return false;
+  return true;
+}
+
 /**
  * Computes deterministic receipt hash for an approved session spend.
  */
@@ -130,6 +144,15 @@ export function authorizeSessionSpend(
   spend: SessionSpendRequest,
   policy?: SessionAuthorizationPolicy
 ): SessionVerificationResult {
+  // 非法存储记录不能通过复制或读取字段抛异常，也不能触发验证回调。
+  if (!isValidStoredAllowance(allowance)) {
+    return {
+      isAuthorized: false,
+      sessionId: typeof allowance.sessionId === 'string' ? allowance.sessionId : '',
+      remainingUnits: 0n,
+      rejectionReason: 'Session allowance record is malformed',
+    };
+  }
   // 只给验证器副本；成功后仍消费原始共享授权，避免顺序调用重复使用额度。
   const liveAllowance = allowance;
   allowance = { ...allowance, allowedRecipients: allowance.allowedRecipients && [...allowance.allowedRecipients] };
