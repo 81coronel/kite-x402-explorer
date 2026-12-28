@@ -64,7 +64,7 @@ export function createVaultPool(params: {
   if (params.initialDepositWei <= 0n) {
     throw new Error('Initial deposit must be strictly positive');
   }
-  if (!verifyDeposit?.({ ...params })) {
+  if (verifyDeposit?.({ ...params }) !== true) {
     throw new Error('Verified initial deposit required');
   }
 
@@ -101,7 +101,7 @@ export function depositToVault(pool: VaultPool, amountWei: bigint, verifyDeposit
   if (amountWei <= 0n) {
     throw new Error('Deposit amount must be positive');
   }
-  if (!verifyDeposit?.({ ...pool }, amountWei)) {
+  if (verifyDeposit?.({ ...pool }, amountWei) !== true) {
     throw new Error('Verified vault deposit required');
   }
 
