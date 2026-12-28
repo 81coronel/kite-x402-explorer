@@ -893,6 +893,7 @@ export const ManifestBuilderView: React.FC<ManifestBuilderViewProps> = ({
                     </small>
                     <ExampleRequestField
                       editorRef={editor => { exampleEditors.current[idx] = editor; }}
+                      draftKey={ep}
                       value={ep.example_request}
                       required={exampleRequestRequired(formData.status)}
                       onChange={(value) => handleUpdateExampleRequest(idx, value)}
