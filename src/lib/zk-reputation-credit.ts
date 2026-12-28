@@ -68,7 +68,16 @@ export function evaluateAgentCreditLine(
     && proof.issuedAtTimestamp <= proof.expiresAtTimestamp
     && isNonNegativeSafeInteger(currentTimestamp)
     && currentTimestamp >= proof.issuedAtTimestamp && currentTimestamp <= proof.expiresAtTimestamp;
-  if (!validScore || !validWindow || options.verifyAttestation?.({ ...proof }) !== true) {
+  // 外部验证器在遇到损坏的证明时可能抛异常；验证失败应返回未验证档案，而不是让信用评估崩溃。
+  let verified = false;
+  if (validScore && validWindow && options.verifyAttestation) {
+    try {
+      verified = options.verifyAttestation({ ...proof }) === true;
+    } catch {
+      verified = false;
+    }
+  }
+  if (!validScore || !validWindow || !verified) {
     return {
       agentAddress: proof.agentAddress,
       tier: 'unverified',
