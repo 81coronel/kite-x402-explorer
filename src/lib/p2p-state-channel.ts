@@ -130,6 +130,9 @@ export function updateChannelState(
   if (channel.status !== 'open') {
     throw new Error(`Cannot update channel in status: ${channel.status}`);
   }
+  if (timestamp < channel.createdAt) {
+    throw new Error('Update timestamp cannot precede channel creation');
+  }
   if (transferredAmountWei <= channel.settledAmountWei) {
     throw new Error('Transferred amount must be monotonically increasing');
   }
@@ -172,6 +175,9 @@ export function generateCloseProof(
   if (finalUpdate.channelId !== channel.channelId) {
     throw new Error('Update channel ID mismatch');
   }
+  if (!Number.isSafeInteger(finalUpdate.timestamp) || finalUpdate.timestamp < channel.createdAt) {
+    throw new Error('Invalid channel state update timestamp');
+  }
   if (finalUpdate.transferredAmountWei > channel.depositAmountWei) {
     throw new Error('Update exceeds total channel collateral');
   }
@@ -202,6 +208,9 @@ export function initiateChannelClose(
   channel: StateChannelConfig,
   timestamp: number = Date.now(),
 ): StateChannelConfig {
+  if (timestamp < channel.createdAt) {
+    throw new Error('Closing timestamp cannot precede channel creation');
+  }
   if (channel.status !== 'open') {
     throw new Error(`Cannot close channel in state: ${channel.status}`);
   }
