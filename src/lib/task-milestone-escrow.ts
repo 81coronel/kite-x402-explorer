@@ -35,6 +35,12 @@ export interface TaskEscrowVault {
  * Creates and initializes a new milestone escrow vault.
  * Enforces basis points conservation: sum(milestone.percentageBps) === 10000.
  */
+function isValidEscrowAddress(value: unknown): value is `0x${string}` {
+  return typeof value === 'string' &&
+    /^0x[0-9a-fA-F]{40}$/.test(value) &&
+    !/^0x0{40}$/i.test(value);
+}
+
 export function createMilestoneTask(
   taskId: string,
   client: `0x${string}`,
@@ -43,6 +49,8 @@ export function createMilestoneTask(
   milestonesConfig: Array<{ milestoneId: string; title: string; percentageBps: number; deliverableHash?: `0x${string}` }>,
   durationSeconds: number = 86400 * 7 // 7 days default
 ): TaskEscrowVault {
+  if (!isValidEscrowAddress(client)) throw new Error(`Invalid client address: ${String(client)}`);
+  if (!isValidEscrowAddress(agentWorker)) throw new Error(`Invalid agent worker address: ${String(agentWorker)}`);
   if (totalDepositWei <= 0n) throw new Error('Escrow deposit must be positive');
   // 无效时限会使模型的到期比较失效；保持所有既有有限时限和严格到期边界。
   if (!Number.isFinite(durationSeconds)) throw new Error('Milestone duration must be finite');
