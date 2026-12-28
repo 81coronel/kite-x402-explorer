@@ -58,13 +58,24 @@ export class PaymentStreamingSettlement {
   }): StreamChannel {
     // 验证和安装使用同一组资金条款，调用方在验证回调内复用参数不能改变本次流。
     params = { ...params };
+    if (typeof params.id !== 'string' || params.id.trim() === '') {
+      throw new Error('Stream id must be a non-empty string');
+    }
     if (this.streams.has(params.id)) {
       throw new Error('Stream channel already exists');
+    }
+    if (typeof params.sender !== 'string' || params.sender.trim() === '' ||
+        typeof params.recipient !== 'string' || params.recipient.trim() === '' ||
+        typeof params.tokenAddress !== 'string' || params.tokenAddress.trim() === '') {
+      throw new Error('Stream sender, recipient, and token address must be non-empty strings');
+    }
+    if (typeof params.depositAmount !== 'bigint') {
+      throw new Error('Deposit amount must be a positive bigint');
     }
     if (params.depositAmount <= 0n) {
       throw new Error('Deposit amount must be positive');
     }
-    if (params.durationSeconds <= 0) {
+    if (typeof params.durationSeconds !== 'number' || params.durationSeconds <= 0) {
       throw new Error('Duration must be positive');
     }
 
@@ -133,7 +144,9 @@ export class PaymentStreamingSettlement {
     if (!stream) throw new Error('Stream not found');
     if (!stream.isActive) throw new Error('Stream is closed');
     if (this.claimsInProgress.has(id)) throw new Error('Stream claim already in progress');
-    if (amount <= 0n) throw new Error('Claim amount must be positive');
+    if (typeof amount !== 'bigint' || amount <= 0n) {
+      throw new Error('Claim amount must be a positive bigint');
+    }
 
     const available = this.calculateAvailableBalance(id, nowSeconds);
     if (amount > available) {
