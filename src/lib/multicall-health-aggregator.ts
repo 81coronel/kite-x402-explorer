@@ -113,6 +113,13 @@ export function aggregateProbeMetrics(results: EndpointProbeResult[]): BatchHeal
   };
 }
 
+// 无效状态码会让探测结果把非法响应误判为健康或降级。
+function assertValidHttpStatus(status: number, label: string): void {
+  if (typeof status !== 'number' || !Number.isInteger(status) || status < 100 || status > 599) {
+    throw new RangeError(`${label} must be an integer HTTP status from 100 to 599`);
+  }
+}
+
 /**
  * Simulates a probe evaluation for an x402 endpoint without executing unbounded network IO.
  */
@@ -127,6 +134,8 @@ export function evaluateEndpointProbe(
   const isSuccess200 = simulatedStatusCode >= 200 && simulatedStatusCode < 300;
   // 显式探测预期必须匹配；任意 2xx 不能掩盖缺失的 402 挑战或其他预期状态。
   const matchesExpectedStatus = target.expectedStatus === undefined || target.expectedStatus === simulatedStatusCode;
+  assertValidHttpStatus(simulatedStatusCode, 'Simulated status');
+  if (target.expectedStatus !== undefined) assertValidHttpStatus(target.expectedStatus, 'Expected status');
 
   let status: EndpointProbeResult['status'] = 'unreachable';
   if (matchesExpectedStatus && (isExpected402 || isSuccess200)) {
