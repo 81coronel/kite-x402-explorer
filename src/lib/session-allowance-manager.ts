@@ -103,8 +103,8 @@ export function createSessionAllowance(
   if (granter.toLowerCase() === delegateAgent.toLowerCase()) {
     throw new Error('Granter and delegate agent cannot be the same address');
   }
-  if (totalAllowanceUnits <= 0n) {
-    throw new Error('Total allowance must be strictly positive');
+  if (typeof totalAllowanceUnits !== 'bigint' || totalAllowanceUnits <= 0n) {
+    throw new Error('Total allowance must be a strictly positive bigint');
   }
   if (!Number.isSafeInteger(validAfter) || validAfter < 0 ||
       !Number.isSafeInteger(validBefore) || validBefore < 0) {
@@ -209,12 +209,12 @@ export function authorizeSessionSpend(
     };
   }
 
-  if (spend.amountUnits <= 0n) {
+  if (typeof spend.amountUnits !== 'bigint' || spend.amountUnits <= 0n) {
     return {
       isAuthorized: false,
       sessionId: allowance.sessionId,
       remainingUnits: allowance.totalAllowanceUnits - allowance.spentUnits,
-      rejectionReason: 'Spend amount must be strictly positive',
+      rejectionReason: 'Spend amount must be a strictly positive bigint',
     };
   }
 
