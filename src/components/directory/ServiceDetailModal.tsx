@@ -29,6 +29,7 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
   const [probing, setProbing] = useState(false);
 
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const isOpen = service !== null;
 
@@ -37,6 +38,7 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
     if (!isOpen || !dialog) return;
     // 原生模态隔离背景并管理Tab焦点；清理也覆盖StrictMode重挂载。
     dialog.showModal();
+    closeButtonRef.current?.focus({ preventScroll: true });
     return () => dialog.close();
   }, [isOpen]);
 
@@ -82,6 +84,18 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
       aria-modal="true"
       aria-labelledby={titleId}
       tabIndex={-1}
+      onKeyDown={(event) => {
+        if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
+        const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+          'button, a[href], input, select, textarea, [tabindex]',
+        )).filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length > 0);
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (event.target === (event.shiftKey ? first : last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
+      }}
       onCancel={(event) => {
         event.preventDefault();
         handleClose();
@@ -120,6 +134,7 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
         {/* Close button */}
         <button
           type="button"
+          ref={closeButtonRef}
           aria-label="Close service details"
           onClick={handleClose}
           style={{
