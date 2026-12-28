@@ -29,6 +29,12 @@ test('offline signing and blocked settlement checks cannot be mistaken for live 
   assert.equal(checkZeroDeduction().scope,'not-run');
 });
 
+test('RPC diagnostics require canonical 0x-prefixed quantities', async () => {
+  for (const [chain, block] of [['0X940', '0x10'], ['0x0940', '0x10'], ['0x940', '0x010'], ['0x', '0x10']]) {
+    await assert.rejects(checkRpc(rpc(chain, block)), /Missing or invalid RPC quantity/, `${chain}/${block}`);
+  }
+});
+
 test('RPC diagnostics reject unsolicited, substituted and duplicate batch replies', async () => {
   const chain = {jsonrpc:'2.0',id:1,result:'0x940'};
   const block = {jsonrpc:'2.0',id:2,result:'0x10'};
