@@ -200,7 +200,7 @@ export function submitInsuranceClaim(
   if (now > policy.coverageDeadline) {
     throw new Error('Policy coverage has expired');
   }
-  if (!verifyClaimant?.({ ...policy }, params.claimant)) {
+  if (verifyClaimant?.({ ...policy }, params.claimant) !== true) {
     throw new Error('Verified claimant identity required');
   }
 
@@ -246,7 +246,7 @@ export function disburseInsuranceClaim(
   if (Number.isSafeInteger(claim.createdAt) && timestamp < claim.createdAt) {
     throw new Error('Disbursement timestamp cannot precede claim creation');
   }
-  if (!verifyDisbursement?.({ ...claim }, { ...policy })) {
+  if (verifyDisbursement?.({ ...claim }, { ...policy }) !== true) {
     throw new Error('Verified adjudication and payout required before disbursement');
   }
 
