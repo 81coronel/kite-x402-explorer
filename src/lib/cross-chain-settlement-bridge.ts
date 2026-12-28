@@ -114,9 +114,18 @@ export function createBridgeIntent(params: {
 
   const destinationChainId = params.destinationChainId ?? KITE_TESTNET_CHAIN_ID;
   const createdAt = params.timestamp ?? Date.now();
+  if (!Number.isSafeInteger(createdAt) || createdAt < 0) {
+    throw new Error('Invalid bridge intent timestamp');
+  }
   const nonce = params.nonce ?? BigInt(`0x${Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')}`);
   const ttl = params.ttlSeconds ?? 1800; // 30 minutes
+  if (!Number.isSafeInteger(ttl) || ttl <= 0) {
+    throw new Error('Bridge intent TTL must be a positive safe integer');
+  }
   const expiryTimestamp = createdAt + ttl * 1000;
+  if (!Number.isSafeInteger(expiryTimestamp)) {
+    throw new Error('Invalid bridge intent expiry timestamp');
+  }
 
   const quote = calculateBridgeRouteQuote({
     sourceChainId: params.sourceChainId,
@@ -182,6 +191,9 @@ export function attestBridgeFulfillment(
   }
 
   const now = params.timestamp ?? Date.now();
+  if (!Number.isSafeInteger(now) || now < 0) {
+    throw new Error('Invalid bridge attestation timestamp');
+  }
   if (now > intent.expiryTimestamp) {
     return {
       ...intent,
@@ -191,7 +203,7 @@ export function attestBridgeFulfillment(
   if (params.destinationChainId !== intent.destinationChainId || params.destinationRecipient?.toLowerCase() !== intent.destinationRecipient.toLowerCase() || params.destinationAmountWei === undefined || params.destinationAmountWei < intent.minDestinationAmountWei || !/^0x[0-9a-fA-F]{64}$/.test(params.destinationTxHash)) {
     throw new Error('Destination proof does not match bridge intent');
   }
-  if (!verifyFulfillment?.({ ...intent }, { ...params })) {
+  if (verifyFulfillment?.({ ...intent }, { ...params }) !== true) {
     throw new Error('Verified cross-chain fulfillment proof required');
   }
 

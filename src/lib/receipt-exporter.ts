@@ -1,6 +1,7 @@
 import type { PaymentProofRecord, ProofSource, VerifiablePaymentReceipt } from '../types/proof.js';
 import { KITE_CHAINS } from '../types/kite.js';
 import { keccak256, toHex } from 'viem';
+import { redactProof } from './proof-privacy.js';
 import { proofRecordErrors } from './proof-schema.js';
 
 function receiptSource(proof: PaymentProofRecord): ProofSource {
@@ -11,9 +12,6 @@ function receiptEvidenceErrors(value: unknown): string[] {
   const errors = proofRecordErrors(value);
   if (errors.length > 0) return errors;
   const proof = value as PaymentProofRecord;
-  if (proof.source !== undefined && proof.source !== 'simulation' && proof.source !== 'reported') {
-    errors.push('Unknown receipt source');
-  }
   const source = receiptSource(proof);
   if (proof.status === 'simulated' && source !== 'simulation') {
     errors.push('A simulated status requires a simulation source');
@@ -47,12 +45,13 @@ export function validateReceiptEvidence(proof: PaymentProofRecord): ProofSource 
 /**
  * Builds a standardized, verifiable JSON receipt for an x402 payment proof record.
  */
-export function buildVerifiableReceipt(proof: PaymentProofRecord): VerifiablePaymentReceipt {
+export function buildVerifiableReceipt(record: PaymentProofRecord): VerifiablePaymentReceipt {
   // 未知网络不能借用 Kite 测试网名称、浏览器或 facilitator 生成误导性回执。
-  if (!Object.prototype.hasOwnProperty.call(KITE_CHAINS, proof.network)) {
+  if (!Object.prototype.hasOwnProperty.call(KITE_CHAINS, record.network)) {
     throw new Error('Unsupported receipt network');
   }
-  const source = validateReceiptEvidence(proof);
+  const source = validateReceiptEvidence(record);
+  const proof = redactProof(record);
   const chainConfig = KITE_CHAINS[proof.network];
 
   return {
@@ -84,9 +83,6 @@ export function buildVerifiableReceipt(proof: PaymentProofRecord): VerifiablePay
         nonce: proof.eip3009Details?.nonce || '0x0',
         validAfter: proof.eip3009Details?.validAfter ?? 0,
         validBefore: proof.eip3009Details?.validBefore ?? 0,
-        v: proof.eip3009Details?.v,
-        r: proof.eip3009Details?.r,
-        s: proof.eip3009Details?.s,
       },
       settlement: {
         settled: proof.status === 'settled',
@@ -113,22 +109,26 @@ export function buildVerifiableReceipt(proof: PaymentProofRecord): VerifiablePay
   };
 }
 
+/** Starts a file download; the object URL stays alive until the browser begins it. */
+function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
 /**
  * Downloads a single verifiable receipt as a .json file.
  */
 export function downloadReceiptAsJson(proof: PaymentProofRecord): void {
   const receipt = buildVerifiableReceipt(proof);
   const jsonStr = JSON.stringify(receipt, null, 2);
-  const blob = new Blob([jsonStr], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `x402-receipt-${proof.serviceName}-${proof.id.slice(-6)}.json`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  downloadBlob(new Blob([jsonStr], { type: 'application/json' }),
+    `x402-receipt-${proof.serviceName}-${proof.id.slice(-6)}.json`);
 }
 
 /**
@@ -145,16 +145,8 @@ export function downloadBatchReceiptsAsJson(proofs: PaymentProofRecord[]): void 
     null,
     2
   );
-  const blob = new Blob([jsonStr], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `kite-x402-audit-proofs-${new Date().toISOString().slice(0, 10)}.json`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  downloadBlob(new Blob([jsonStr], { type: 'application/json' }),
+    `kite-x402-audit-proofs-${new Date().toISOString().slice(0, 10)}.json`);
 }
 
 /**
@@ -198,6 +190,15 @@ export function parseAndValidateReceipt(rawJson: unknown): ReceiptValidationResu
     if (settlement.settled !== (settlement.status === 'settled' && Boolean(settlement.txHash)))
       return { valid: false, errors: ['Inconsistent reported settlement status'] };
     const auth = p.authorization;
+    // The exporter uses 0x0 only when there is no authorization to import.
+    // Do not discard a validity window or signature fields on that path.
+    if (auth.nonce === '0x0' && (
+      (auth.validAfter !== undefined && auth.validAfter !== 0) ||
+      (auth.validBefore !== undefined && auth.validBefore !== 0) ||
+      auth.v !== undefined || auth.r !== undefined || auth.s !== undefined
+    )) {
+      return { valid: false, errors: ['Authorization placeholder cannot include a validity window or signature fields'] };
+    }
     const legacyResponseStatus = settlement.status === 'aborted_502' ? 502
       : settlement.settled || settlement.status === 'simulated' ? 200 : 400;
     candidate = {
@@ -216,6 +217,6 @@ export function parseAndValidateReceipt(rawJson: unknown): ReceiptValidationResu
   }
   const errors = receiptEvidenceErrors(candidate);
   return errors.length ? { valid: false, errors } : {
-    valid: true, errors: [], proofRecord: candidate as PaymentProofRecord,
+    valid: true, errors: [], proofRecord: redactProof(candidate as PaymentProofRecord),
   };
 }

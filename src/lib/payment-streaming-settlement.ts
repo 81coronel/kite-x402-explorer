@@ -17,15 +17,35 @@ export interface StreamChannel {
 
 export class PaymentStreamingSettlement {
   private streams: Map<string, StreamChannel> = new Map();
+  private creatingStreams: Set<string> = new Set();
   private claimsInProgress: Set<string> = new Set();
+  private readonly verifyDeposit?: (params: Readonly<{
+    id: string; sender: string; recipient: string; tokenAddress: string;
+    depositAmount: bigint; durationSeconds: number; now?: number;
+  }>) => boolean;
 
   constructor(
-    private readonly verifyDeposit?: (params: Readonly<{
+    verifyDeposit?: (params: Readonly<{
       id: string; sender: string; recipient: string; tokenAddress: string;
       depositAmount: bigint; durationSeconds: number; now?: number;
     }>) => boolean,
     private readonly verifyClaim?: (stream: Readonly<StreamChannel>, amount: bigint) => boolean
-  ) {}
+  ) {
+    if (verifyDeposit) {
+      this.verifyDeposit = (params) => {
+        const streamId = params.id;
+        if (this.streams.has(streamId) || this.creatingStreams.has(streamId)) {
+          throw new Error('Stream channel already exists');
+        }
+        this.creatingStreams.add(streamId);
+        try {
+          return verifyDeposit.call(this, params);
+        } finally {
+          this.creatingStreams.delete(streamId);
+        }
+      };
+    }
+  }
 
   public createStream(params: {
     id: string;
@@ -49,14 +69,19 @@ export class PaymentStreamingSettlement {
     }
 
     const startTime = params.now ?? Math.floor(Date.now() / 1000);
-    if (!Number.isSafeInteger(startTime) || !Number.isSafeInteger(params.durationSeconds) || startTime > Math.floor(Date.now() / 1000)) {
+    if (!Number.isSafeInteger(startTime) || startTime < 0 || !Number.isSafeInteger(params.durationSeconds) ||
+        startTime > Math.floor(Date.now() / 1000)) {
       throw new Error('Stream time must be valid and cannot be in the future');
+    }
+    // 溢出到安全整数精度之外的结束时间会让线性归属的分母失真。
+    const stopTime = startTime + params.durationSeconds;
+    if (!Number.isSafeInteger(stopTime)) {
+      throw new Error('Stream end time exceeds the supported range');
     }
     // 同步验证器必须明确返回true；Promise或其他真值不能作为入金批准。
     if (!this.verifyDeposit || this.verifyDeposit({ ...params }) !== true) {
       throw new Error('Stream deposit verification failed');
     }
-    const stopTime = startTime + params.durationSeconds;
 
     const stream: StreamChannel = {
       id: params.id,
@@ -84,7 +109,10 @@ export class PaymentStreamingSettlement {
     if (!stream || !stream.isActive) return 0n;
 
     const now = nowSeconds ?? Math.floor(Date.now() / 1000);
-    if (!Number.isSafeInteger(now) || now > Math.floor(Date.now() / 1000)) {
+    if (!Number.isSafeInteger(now) || now < 0) {
+      throw new Error('Claim time must be a nonnegative safe integer');
+    }
+    if (now > Math.floor(Date.now() / 1000)) {
       throw new Error('Claim time cannot be in the future');
     }
     if (now <= stream.startTime) return 0n;
