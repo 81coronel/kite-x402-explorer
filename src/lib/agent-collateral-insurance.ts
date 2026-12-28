@@ -106,10 +106,10 @@ export function createInsurancePolicy(params: {
 }, verifyPremiumPayment?: (params: { buyerAgent: `0x${string}`; insuredAmountWei: bigint }, premiumWei: bigint) => boolean): InsurancePolicy {
   // 保费确认绑定本次安装的承保条款，回调不能改写保额或付款方。
   params = { ...params };
-  if (!isAddress(params.buyerAgent)) {
+  if (!isAddress(params.buyerAgent) || /^0x0{40}$/i.test(params.buyerAgent)) {
     throw new Error(`Invalid buyer agent address: ${params.buyerAgent}`);
   }
-  if (!isAddress(params.providerAgent)) {
+  if (!isAddress(params.providerAgent) || /^0x0{40}$/i.test(params.providerAgent)) {
     throw new Error(`Invalid provider agent address: ${params.providerAgent}`);
   }
   if (!params.targetServiceUrl) {
