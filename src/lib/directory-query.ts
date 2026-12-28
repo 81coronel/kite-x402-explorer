@@ -42,11 +42,12 @@ function matchesSearch(srv: ServiceManifest, search: string): boolean {
   const q = search.trim().toLowerCase();
   if (!q) return true;
   return (
+    q === 'services/' + srv.name.toLowerCase() ||
     srv.name.toLowerCase().includes(q) ||
     srv.display_name.toLowerCase().includes(q) ||
     srv.description.toLowerCase().includes(q) ||
     srv.categories.some((category) =>
-      category.includes(q) || CATEGORY_LABELS[category]?.toLowerCase().includes(q)) ||
+      q === '#' + category || category.includes(q) || CATEGORY_LABELS[category]?.toLowerCase().includes(q)) ||
     srv.endpoints.some((ep) =>
       (ep.method + ' ' + ep.path).toLowerCase().includes(q) || ep.summary.toLowerCase().includes(q)) ||
     (srv.tags?.some((t) => t.toLowerCase().includes(q)) ?? false)
