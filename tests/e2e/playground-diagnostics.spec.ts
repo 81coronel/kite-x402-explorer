@@ -1,5 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page, type Response } from '@playwright/test';
+import { INITIAL_SERVICES } from '../../src/services/sample-services.js';
+import { KITE_MAINNET } from '../../src/types/kite.js';
 
 const demoPath = '/api/mock-x402/';
 
@@ -281,4 +283,121 @@ test('a failed connection can still use the validated offline demo', async ({ pa
   await page.getByRole('button', { name: '1. Send Call (No Auth)' }).click();
   await expect(page.getByText(/This offline demo requests a simulated authorization/)).toBeVisible();
   await expect(page.getByRole('button', { name: '2. Sign Authorization' })).toBeEnabled();
+});
+
+test('demo rejects mismatched payment terms before signing and allows a retry', async ({ page }) => {
+  await startPlayground(page);
+  const send = page.getByRole('button', { name: '1. Send Call (No Auth)' });
+  const sign = page.getByRole('button', { name: '2. Sign Authorization' });
+  for (const reason of ['price', 'recipient', 'network']) {
+    await page.route('**/api/mock-x402/**', async route => {
+      const response = await route.fetch();
+      const payload = JSON.parse(Buffer.from(response.headers()['payment-required'], 'base64').toString());
+      const accept = payload.accepts[0];
+      if (reason === 'price') accept.amount = String(BigInt(accept.amount) + 1n);
+      if (reason === 'recipient') accept.payTo = '0x9999999999999999999999999999999999999999';
+      if (reason === 'network') {
+        accept.network = KITE_MAINNET.network;
+        accept.asset = KITE_MAINNET.assetAddress;
+        delete accept.extra;
+      }
+      const header = Buffer.from(JSON.stringify(payload)).toString('base64');
+      await route.fulfill({ status: 402, headers: { 'payment-required': header }, body: '{}' });
+    }, { times: 1 });
+    await send.click();
+    await expect(page.getByRole('alert').filter({ hasText: reason })).toBeVisible();
+    await expect(sign).toBeDisabled();
+    await expect(send).toBeEnabled();
+  }
+  await send.click();
+  await expect(sign).toBeEnabled();
+});
+
+test('an expired offer cannot advance and an offline retry signs only for its remaining time', async ({ page }) => {
+  const start = Date.UTC(2026, 11, 29, 2);
+  await page.clock.setFixedTime(start);
+  await startPlayground(page);
+  const send = page.getByRole('button', { name: '1. Send Call (No Auth)' });
+  const sign = page.getByRole('button', { name: '2. Sign Authorization' });
+  const execute = page.getByRole('button', { name: '3. Settle & Execute' });
+  await send.click();
+  await expect(sign).toBeEnabled();
+  await page.clock.setFixedTime(start + 60_000);
+  await sign.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'expired' })).toBeVisible();
+  await expect(execute).toBeDisabled();
+  await expect(send).toBeEnabled();
+
+  await page.route('**/api/mock-x402/**', route => route.abort(), { times: 1 });
+  await send.click();
+  await expect(sign).toBeEnabled();
+  await page.clock.setFixedTime(start + 105_000);
+  await sign.click();
+  const [response] = await Promise.all([
+    page.waitForResponse(candidate => isDemoResponse(candidate, 200)),
+    execute.click(),
+  ]);
+  const header = await response.request().headerValue('payment-signature');
+  const { authorization } = JSON.parse(Buffer.from(header!, 'base64').toString());
+  expect(authorization.validBefore).toBe(start / 1000 + 120);
+  expect((await response.json()).settlement).toMatchObject({ simulated: true, settledOnChain: false });
+});
+
+test('a directory price change invalidates an explicitly selected service offer', async ({ page }) => {
+  const start = new Date('2026-12-29T02:00:00Z');
+  await page.clock.install({ time: start });
+  await page.clock.pauseAt(new Date(start.getTime() + 1000));
+  const [first, selected] = INITIAL_SERVICES;
+  let price = selected.endpoints[0].price_usd;
+  await page.route('**/api/services', route => route.fulfill({
+    json: {
+      registry: { source: 'demo' },
+      services: [first, { ...selected, endpoints: [{ ...selected.endpoints[0], price_usd: price }] }],
+    },
+  }));
+  await startPlayground(page);
+  await page.getByLabel('SELECT SERVICE').selectOption(selected.name);
+  // Stay below the deadline so this only tests a change to the listing.
+  await page.clock.fastForward(45_000);
+  await page.getByRole('button', { name: '1. Send Call (No Auth)' }).click();
+  const sign = page.getByRole('button', { name: '2. Sign Authorization' });
+  await expect(sign).toBeEnabled();
+  price = '0.004';
+  await page.clock.fastForward(15_000);
+  await expect(page.getByLabel('SELECT ENDPOINT')).toContainText('$0.004');
+  await expect(sign).toBeDisabled();
+  await expect(page.getByRole('button', { name: '1. Send Call (No Auth)' })).toBeEnabled();
+});
+
+test('a signed demo cannot send an expired authorization', async ({ page }) => {
+  const start = Date.UTC(2026, 11, 29, 2);
+  await page.clock.setFixedTime(start);
+  await startPlayground(page);
+  await signDemoChallenge(page);
+  const execute = page.getByRole('button', { name: '3. Settle & Execute' });
+  await expect(execute).toBeEnabled();
+  await page.clock.setFixedTime(start + 60_000);
+  await execute.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'expired' })).toBeVisible();
+  await expect(execute).toBeDisabled();
+  expect(await page.evaluate(() => localStorage.getItem('kite_x402_proof_records_v1'))).toBeNull();
+});
+
+test('a signed demo stays on the selected endpoint even if the server redirects', async ({ page }) => {
+  await startPlayground(page);
+  await signDemoChallenge(page);
+  const execute = page.getByRole('button', { name: '3. Settle & Execute' });
+  await expect(execute).toBeEnabled();
+  const redirects: string[] = [];
+  page.on('request', request => {
+    if (request.redirectedFrom()) redirects.push(request.url());
+  });
+  await page.route('**/api/mock-x402/**', route => route.fulfill({
+    status: 307, headers: { location: '/api/mock-x402/other' },
+  }), { times: 1 });
+  await execute.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'redirect' })).toBeVisible();
+  expect(redirects).toHaveLength(0);
+  await expect(execute).toBeDisabled();
+  expect(await page.evaluate(() => localStorage.getItem('kite_x402_proof_records_v1'))).toBeNull();
 });

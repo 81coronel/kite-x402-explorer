@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import type { ServiceManifest, ServiceEndpoint } from '../../types/service.js';
 import { analyze402Challenge, analyzeChallengePayload } from '../../lib/challenge-parser.js';
-import type { X402ChallengePayload } from '../../types/x402.js';
+import { bindDemoOffer, checkDemoOffer, type DemoOffer } from '../../lib/demo-signing.js';
 import { WalletConnector, type WalletSigner } from './WalletConnector.js';
 import { ProtocolVisualizer } from './ProtocolVisualizer.js';
 import { unsignedAuthorization } from '../../lib/proof-privacy.js';
@@ -72,7 +72,8 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [loading, setLoading] = useState(false);
-  const [challengePayload, setChallengePayload] = useState<X402ChallengePayload | null>(null);
+  const [offer, setOffer] = useState<DemoOffer | null>(null);
+  const challengePayload = offer ? { x402Version: 2, accepts: [offer.accept] } : null;
   // Keep signing material out of the inspector, visualizer and proof records.
   const signedRequest = useRef<Awaited<ReturnType<typeof createSignedEIP3009Payload>>>();
   const [auth, setAuth] = useState<ReturnType<typeof unsignedAuthorization>>();
@@ -82,7 +83,6 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
   const [errorMode, setErrorMode] = useState<'none' | 'upstream-502' | 'expired-sig'>('none');
   const [auditVerdict, setAuditVerdict] = useState<SecurityAuditVerdict | null>(null);
   const [challengeError, setChallengeError] = useState<string | null>(null);
-  const [challengeSource, setChallengeSource] = useState<'server' | 'fallback' | null>(null);
 
   const handleServiceChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const found = services.find((s) => s.name === e.target.value);
@@ -108,14 +108,13 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
     setStep(1);
     setLoading(false);
     setLatencyTimers({});
-    setChallengePayload(null);
+    setOffer(null);
     signedRequest.current = undefined;
     setAuth(undefined);
     setResponseStatus(null);
     setProofSaveFailed(false);
     setResponseBody('');
     setAuditVerdict(null);
-    setChallengeSource(null);
     setChallengeError(null);
   }, []);
 
@@ -141,6 +140,11 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
     }
   }, [initialService, initialEndpoint, selectedTarget, resetPlayground]);
 
+  const rejectOffer = (reason: string) => {
+    resetPlayground();
+    setChallengeError(reason);
+  };
+
   // Step 1: Initial Request returning 402
   const handleTriggerInitialRequest = async () => {
     const isCurrent = beginOperation();
@@ -154,6 +158,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
       // Only a failed connection may use the offline demo. Never replace a rejected offer.
       const res = await fetch(mockUrl, {
         method: currentEndpoint.method,
+        redirect: 'manual',
         headers: { Accept: 'application/json' },
       }).catch(() => null);
       if (!isCurrent()) return;
@@ -171,15 +176,17 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
         return;
       }
 
+      const pending = bindDemoOffer(report.selectedAccept, res ? 'server' : 'fallback', currentService, currentEndpoint);
       const body = res ? await res.json().catch(() => ({})) : {
         error: 'Payment Required',
         message: `This offline demo requests a simulated authorization of $${currentEndpoint.price_usd}. No on-chain settlement occurs.`,
       };
       if (!isCurrent()) return;
+      const terms = checkDemoOffer(pending, currentService, currentEndpoint);
+      if ('error' in terms) return rejectOffer(terms.error);
       setAuditVerdict(auditX402ChallengeTarget(report.selectedAccept));
       setResponseBody(JSON.stringify(body, null, 2));
-      setChallengePayload({ x402Version: report.version, accepts: [report.selectedAccept] });
-      setChallengeSource(res ? 'server' : 'fallback');
+      setOffer(pending);
       setStep(2);
     } catch {
       if (isCurrent()) setChallengeError('Could not validate the demo challenge.');
@@ -194,7 +201,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
 
   // Step 2: Sign the mock authorization with an isolated sandbox key.
   const handleSignAuthorization = async () => {
-    if (!activeSigner || !challengePayload || !challengePayload.accepts[0]) {
+    if (!activeSigner || !offer) {
       alert('Wallet signer not initialized');
       return;
     }
@@ -203,16 +210,18 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
     setLoading(true);
     const t0 = performance.now();
     try {
-      const accept = challengePayload.accepts[0];
-      if (!challengeSource) throw new Error('Payment challenge source is unknown');
+      const { accept } = offer;
+      const terms = checkDemoOffer(offer, currentService, currentEndpoint);
+      if ('error' in terms) return rejectOffer(terms.error);
       const verdict = assertSafeSigningTarget(
-        accept, currentService.pay_to, currentService.network, activeSigner.type, challengeSource
+        accept, currentService.pay_to, currentService.network, activeSigner.type, offer.source
       );
       setAuditVerdict(verdict);
       const result = await createSignedEIP3009Payload({
         fromAddress: activeSigner.address,
         payToAddress: accept.payTo,
         amountUnits: accept.amount,
+        validBefore: terms.validBefore,
         network: currentService.network,
         assetAddress: accept.asset,
         tokenName: accept.extra?.name,
@@ -225,9 +234,11 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
       const { authorization } = result.payload;
       setAuth(unsignedAuthorization({ ...authorization, value: String(authorization.value) }));
       setStep(3);
-    } catch (err) {
-      console.error('Signing failed:', err);
-      if (isCurrent()) alert('Signing failed or rejected: ' + String(err));
+    } catch {
+      if (isCurrent()) {
+        const terms = checkDemoOffer(offer, currentService, currentEndpoint);
+        rejectOffer('error' in terms ? terms.error : 'Demo signing failed. Request a fresh challenge.');
+      }
     } finally {
       if (isCurrent()) {
         const signElapsed = Math.round(performance.now() - t0);
@@ -240,7 +251,9 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
   // Step 3: Settle with PAYMENT-SIGNATURE and retrieve 200 OK (with failure protection handling)
   const handleSendPaidRequest = async () => {
     const signed = signedRequest.current;
-    if (!signed || !auth) return;
+    if (!signed || !auth || !offer) return;
+    const terms = checkDemoOffer(offer, currentService, currentEndpoint);
+    if ('error' in terms) return rejectOffer(terms.error);
     const isCurrent = beginOperation();
     setLoading(true);
     const t0 = performance.now();
@@ -346,11 +359,16 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
       const mockUrl = `/api/mock-x402/${currentService.name}${currentEndpoint.path}`;
       const res = await fetch(mockUrl, {
         method: currentEndpoint.method,
+        redirect: 'manual',
         headers: {
           Accept: 'application/json',
           'PAYMENT-SIGNATURE': signed.base64Header,
         },
       });
+      if (res.type === 'opaqueredirect') {
+        if (isCurrent()) rejectOffer('The demo endpoint redirected. Request a fresh challenge.');
+        return;
+      }
 
       const body = await res.json().catch(() => ({}));
 

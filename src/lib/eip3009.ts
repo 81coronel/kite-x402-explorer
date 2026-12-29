@@ -67,6 +67,8 @@ export interface BuildEIP3009Params {
   assetAddress: `0x${string}`;
   tokenName?: string;
   tokenVersion?: string;
+  /** Exclusive Unix deadline, in seconds, captured when the offer arrived. */
+  validBefore?: number;
   signTypedDataFn: (params: {
     domain: {
       name: string;
@@ -96,7 +98,7 @@ export async function createSignedEIP3009Payload(
   // 签名等待期间调用方可能复用参数；校验、签名输入和返回头须绑定同一组值。
   const {
     fromAddress, payToAddress, amountUnits, network, assetAddress,
-    tokenName, tokenVersion, signTypedDataFn,
+    tokenName, tokenVersion, validBefore: deadline, signTypedDataFn,
   } = params;
   if (!Object.prototype.hasOwnProperty.call(KITE_CHAINS, network)
     || KITE_CHAINS[network].network !== network) {
@@ -115,7 +117,12 @@ export async function createSignedEIP3009Payload(
 
   const nonce = generateRandomNonce();
   const validAfter = 0n;
-  const validBefore = BigInt(Math.floor(Date.now() / 1000) + 3600); // 1 hour TTL
+  const now = Math.floor(Date.now() / 1000);
+  const expires = deadline === undefined ? now + 3600 : deadline;
+  if (!Number.isSafeInteger(expires) || expires <= now || expires > now + 3600) {
+    throw new Error('Invalid or expired authorization deadline');
+  }
+  const validBefore = BigInt(expires);
   const value = BigInt(amountUnits);
 
   const domain = {
@@ -141,6 +148,9 @@ export async function createSignedEIP3009Payload(
     message,
   });
 
+  if (deadline !== undefined && Date.now() >= deadline * 1000) {
+    throw new Error('Authorization deadline passed while signing');
+  }
   const { r, s, v } = splitSignature(rawSig);
 
   const payload: PaymentSignatureHeaderPayload = {

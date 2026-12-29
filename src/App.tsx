@@ -99,6 +99,16 @@ export const App: React.FC = () => {
             setPlaygroundTarget(null);
           } else {
             setSelectedService(previous => previous ? merged.get(previous.name) ?? null : null);
+            // An explicitly selected playground target must follow the latest directory terms too.
+            setPlaygroundTarget(previous => {
+              if (!previous) return null;
+              const service = merged.get(previous.service.name);
+              if (!service) return null;
+              const original = previous.endpoint;
+              const endpoint = original && service.endpoints.find(item =>
+                item.method === original.method && item.path === original.path);
+              return { service, endpoint };
+            });
           }
           snapshotSource = directory.registry.source;
           hasSnapshot = true;
