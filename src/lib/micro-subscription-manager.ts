@@ -89,6 +89,29 @@ export function isValidAddress(address: string): boolean {
   return /^0x[0-9a-fA-F]{40}$/.test(address) && !/^0x0{40}$/i.test(address);
 }
 
+const SUBSCRIPTION_STATUSES: ReadonlySet<string> = new Set([
+  'active', 'paused', 'delinquent', 'cancelled', 'expired',
+]);
+
+function assertSubscriptionState(subscription: SubscriptionRecord, plan: SubscriptionPlan): void {
+  // 持久化或调用方传入的订阅记录可能被篡改；负支出或负用量会绕过费用上限和超额计费。
+  if (typeof subscription.subscriptionId !== 'string' || subscription.subscriptionId.trim() === '' ||
+      !isValidAddress(subscription.subscriber) || !isValidAddress(subscription.provider) ||
+      subscription.subscriber.toLowerCase() === subscription.provider.toLowerCase() ||
+      !SUBSCRIPTION_STATUSES.has(subscription.status) ||
+      !Number.isSafeInteger(subscription.currentPeriodStart) || subscription.currentPeriodStart < 0 ||
+      !Number.isSafeInteger(subscription.currentPeriodEnd) || subscription.currentPeriodEnd < subscription.currentPeriodStart ||
+      !Number.isSafeInteger(subscription.periodUnitsConsumed) || subscription.periodUnitsConsumed < 0 ||
+      typeof subscription.periodSpendWei !== 'bigint' || subscription.periodSpendWei < 0n ||
+      subscription.periodSpendWei > plan.maxSpendCapWei ||
+      typeof subscription.lifetimeSettledWei !== 'bigint' || subscription.lifetimeSettledWei < 0n ||
+      !Number.isSafeInteger(subscription.consecutiveFailedRenewals) || subscription.consecutiveFailedRenewals < 0 ||
+      !Number.isSafeInteger(subscription.maxRetryAttempts) || subscription.maxRetryAttempts <= 0 ||
+      typeof subscription.autoRenew !== 'boolean') {
+    throw new Error('Invalid subscription state');
+  }
+}
+
 // 账期统一采用精确毫秒，边界为 [start, end)，到期后不能同时消费和续费。
 function billingTime(value: number = Date.now()): number {
   if (!Number.isSafeInteger(value) || value < 0) {
@@ -221,6 +244,7 @@ export function recordSubscriptionUsage(
   rejectionReason?: string;
 } {
   assertSubscriptionPlan(subscription, plan);
+  assertSubscriptionState(subscription, plan);
   const now = billingTime(currentTimestamp);
 
   if (subscription.status !== 'active') {
@@ -351,6 +375,7 @@ export function calculateProratedRefund(
   currentTimestamp?: number
 ): bigint {
   assertSubscriptionPlan(subscription, plan);
+  assertSubscriptionState(subscription, plan);
   if (plan.baseCostWei === 0n) return 0n;
 
   const now = billingTime(currentTimestamp);
@@ -376,6 +401,7 @@ export function getSubscriptionSummary(
   currentTimestamp?: number
 ): SubscriptionSummary {
   assertSubscriptionPlan(subscription, plan);
+  assertSubscriptionState(subscription, plan);
   const now = billingTime(currentTimestamp);
   const remainingSpendCapWei = plan.maxSpendCapWei > subscription.periodSpendWei
     ? plan.maxSpendCapWei - subscription.periodSpendWei
@@ -445,6 +471,7 @@ export function processSubscriptionRenewal(
     throw new Error('Subscription renewal is not due');
   }
   assertSubscriptionPlan(currentSubscription, currentPlan);
+  assertSubscriptionState(currentSubscription, currentPlan);
   const nextPeriodEnd = paymentSuccess
     ? billingTime(currentSubscription.currentPeriodEnd + billingTime(currentPlan.periodDurationMs))
     : currentSubscription.currentPeriodEnd;
