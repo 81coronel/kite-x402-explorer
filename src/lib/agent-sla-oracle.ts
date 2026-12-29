@@ -72,6 +72,11 @@ function roundedMean(values: readonly number[]): number {
   return Math.round((scaledSum / values.length) * scale);
 }
 
+// Scale the bounded integer count before division so 7/100 does not exceed 7%.
+function percentage(count: number, total: number): number {
+  return (count * 100) / total;
+}
+
 export class AgentSLAOracle {
   private slaConfigs: Map<string, SLASpec> = new Map();
   private heartbeats: Map<string, AgentHeartbeat[]> = new Map();
@@ -159,7 +164,7 @@ export class AgentSLAOracle {
     const totalPings = pings.length;
     const successfulPings = pings.filter((p) => p.statusCode >= 200 && p.statusCode < 400).length;
     const failedPings = totalPings - successfulPings;
-    const uptimePercent = parseFloat(((successfulPings / totalPings) * 100).toFixed(2));
+    const uptimePercent = percentage(successfulPings, totalPings);
 
     const latencies = pings.map((p) => p.latencyMs).sort((a, b) => a - b);
     const avgLatencyMs = roundedMean(latencies);
@@ -170,7 +175,7 @@ export class AgentSLAOracle {
     if (spec) {
       if (uptimePercent < spec.minUptimePercent) isCompliant = false;
       if (p95LatencyMs > spec.maxP95LatencyMs) isCompliant = false;
-      const errorRate = (failedPings / totalPings) * 100;
+      const errorRate = percentage(failedPings, totalPings);
       if (errorRate > spec.maxErrorRatePercent) isCompliant = false;
     }
 
@@ -179,7 +184,7 @@ export class AgentSLAOracle {
       totalPings,
       successfulPings,
       failedPings,
-      uptimePercent,
+      uptimePercent: Number(uptimePercent.toFixed(2)),
       avgLatencyMs,
       p95LatencyMs,
       isCompliant,
@@ -200,7 +205,7 @@ export class AgentSLAOracle {
     }
 
     let reason: SLAViolationPenalty['violationReason'] = 'UPTIME_BREACH';
-    if (metrics.uptimePercent < spec.minUptimePercent) {
+    if (percentage(metrics.successfulPings, metrics.totalPings) < spec.minUptimePercent) {
       reason = 'UPTIME_BREACH';
     } else if (metrics.p95LatencyMs > spec.maxP95LatencyMs) {
       reason = 'LATENCY_EXCEEDED';
