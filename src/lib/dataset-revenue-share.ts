@@ -37,7 +37,8 @@ export function calculateWeightedRevenueShare(
   totalPoolWei: bigint,
   contributors: DataContributor[]
 ): DatasetBatchSummary {
-  if (contributors.some((c) => !Number.isSafeInteger(c.acceptedTokensCount) || c.acceptedTokensCount < 0 || !Number.isInteger(c.qualityScoreBps) || c.qualityScoreBps < 0 || c.qualityScoreBps > 10000)) {
+  // 字段必须是 number，避免 true / '5' 之类值被 BigInt() 静默转换后参与分账。
+  if (contributors.some((c) => typeof c.acceptedTokensCount !== 'number' || !Number.isSafeInteger(c.acceptedTokensCount) || c.acceptedTokensCount < 0 || typeof c.qualityScoreBps !== 'number' || !Number.isInteger(c.qualityScoreBps) || c.qualityScoreBps < 0 || c.qualityScoreBps > 10000)) {
     throw new Error('Contributor token count or quality score is invalid');
   }
   if (contributors.length === 0 || totalPoolWei <= 0n) {
