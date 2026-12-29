@@ -4,9 +4,16 @@ import type { ServiceManifest } from '../types/service.js';
 // CONTRIBUTING.md step 8 ("Add a row to services/README.md and open the PR")
 // and .github/PULL_REQUEST_TEMPLATE.md.
 
-/** Escapes text for a single Markdown table cell. */
+/**
+ * Escapes text for a single Markdown table cell. Backslashes go first, so a
+ * backslash written just before a pipe cannot cancel the pipe's escape and
+ * split the row into extra columns.
+ */
 function cell(value: string): string {
-  return value.replace(/\r?\n/g, ' ').replace(/\|/g, '\\|');
+  return value
+    .replace(/\\/g, '\\\\')
+    .replace(/\r\n?|\n/g, ' ')
+    .replace(/\|/g, '\\|');
 }
 
 /** The service's row for the table in the registry's services/README.md. */
