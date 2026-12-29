@@ -56,6 +56,9 @@ export class ProtocolPerformanceTracker {
     if (!Number.isFinite(metric.timestamp) || metric.timestamp < 0) {
       throw new Error('Performance timestamp must be a finite non-negative number');
     }
+    if (typeof metric.success !== 'boolean') {
+      throw new Error('Performance success must be a boolean');
+    }
     // 保留采样时的观测值，调用方复用对象不能回写历史性能数据。
     this.metrics.push({ ...metric });
     if (this.metrics.length > this.maxSamples) {

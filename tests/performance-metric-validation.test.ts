@@ -65,3 +65,17 @@ test('zero-valued latencies and timestamps remain valid samples', () => {
   assert.equal(tracker.getSummary()?.sampleCount, 1);
   assert.equal(tracker.getSummary()?.avgTotalMs, 0);
 });
+
+test('invalid success flags cannot evict a valid failure or inflate success rates', () => {
+  const tracker = new ProtocolPerformanceTracker(1);
+  const failure = { ...metric(), success: false };
+  tracker.recordMetric(failure);
+  for (const success of ['false', 1, null, undefined]) {
+    assert.throws(() => tracker.recordMetric({ ...metric(), success: success as unknown as boolean }),
+      /success must be a boolean/);
+    assert.deepEqual(tracker.getAllMetrics(), [failure]);
+    assert.equal(tracker.getSummary()?.successRate, 0);
+  }
+  tracker.recordMetric(metric());
+  assert.equal(tracker.getSummary()?.successRate, 100);
+});
