@@ -92,3 +92,18 @@ test('base URL must be a host Kite Passport can reach from the internet', () => 
   assert.equal(submission.valid, false);
   assert.deepEqual(submission.errors.map((e) => e.path), ['/base_url']);
 });
+
+// 2001::/23 (Teredo), 2001:db8::/32, 2002::/16 (6to4) and 3fff::/20 are refused by
+// the explorer's own outbound probe, so a base_url there can never be called.
+test('base URL refuses IPv6 ranges that are not globally reachable unicast', () => {
+  const reserved = [
+    'https://[2001::1]', 'https://[2001:0:ffff:7f00:1::]', 'https://[2001::ffff:7f00:1]', 'https://[2001:2::1]', 'https://[2001:10::1]',
+    'https://[2001:20::1]', 'https://[2002:7f00:1::1]', 'https://[2002:a00:1::1]', 'https://[3fff::1]', 'https://[3fff:fff::1]',
+  ];
+  for (const url of reserved) {
+    assert.match(baseUrlProblem(url) ?? '', /public host/, url);
+  }
+  for (const url of ['https://[2001:4860:4860::8888]', 'https://[2404:6800:4003::1]:8443', 'https://[3fff:1000::1]']) {
+    assert.equal(baseUrlProblem(url), null, url);
+  }
+});

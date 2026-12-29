@@ -25,11 +25,23 @@ function ipv4(host: string): number | null {
   return parts.reduce((n, p) => n * 256 + Number(p), 0);
 }
 
-/** First 16-bit group of a bracketed IPv6 host as URL writes it (compressed, lower case). */
-function ipv6FirstGroups(host: string): [number, number] | null {
+/**
+ * First eight 16-bit groups of a bracketed IPv6 host as URL writes it: compressed,
+ * lower case, dotted-quad tail already rewritten to hex. Enough to classify every
+ * special-purpose prefix by its leading bits.
+ */
+function ipv6PrefixGroups(host: string): number[] | null {
   if (!host.startsWith('[')) return null;
-  const groups = host.slice(1, -1).split('::')[0].split(':').filter(Boolean);
-  return [parseInt(groups[0] ?? '0', 16), parseInt(groups[1] ?? '0', 16)];
+  const [head, tail, ...extra] = host.slice(1, -1).split('::');
+  if (extra.length > 0) return null;
+  const parse = (text: string) => (text === '' ? [] : text.split(':'))
+    .map((group) => /^[0-9a-f]{1,4}$/.test(group) ? parseInt(group, 16) : NaN);
+  const left = parse(head);
+  const right = tail === undefined ? [] : parse(tail);
+  const groups = left.concat(right);
+  const missing = 8 - groups.length;
+  if (groups.some(Number.isNaN) || (tail !== undefined && missing < 1) || (tail === undefined && missing !== 0)) return null;
+  return [...left, ...Array<number>(missing).fill(0), ...right];
 }
 
 /**
@@ -42,10 +54,15 @@ function isPublicHost(hostname: string): boolean {
   if (LOCAL_NAME.test(host)) return false;
   const v4 = ipv4(host);
   if (v4 !== null) return !NON_PUBLIC_V4.some(([net, bits]) => Math.floor(v4 / 2 ** (32 - bits)) === Math.floor(net / 2 ** (32 - bits)));
-  const v6 = ipv6FirstGroups(host);
+  const v6 = ipv6PrefixGroups(host);
   if (v6 !== null) {
-    // Only global unicast 2000::/3 is public; 2001:db8::/32 is for documentation.
-    return (v6[0] & 0xe000) === 0x2000 && !(v6[0] === 0x2001 && v6[1] === 0x0db8);
+    // Only global unicast 2000::/3 is public, and only outside the IPv6 ranges the
+    // explorer's own probe refuses (server/outbound.ts): IETF protocol assignments
+    // such as Teredo (2001::/23), documentation (2001:db8::/32) and 6to4 (2002::/16).
+    const first = v6[0];
+    const reserved = (first === 0x2001 && v6[1] < 0x0200) || (first === 0x2001 && v6[1] === 0x0db8) ||
+      (first === 0x2002) || (first === 0x3fff && v6[1] < 0x1000);
+    return (first & 0xe000) === 0x2000 && !reserved;
   }
   return true;
 }
