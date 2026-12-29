@@ -130,6 +130,11 @@ export class AgentInvoiceGenerator {
     txHash: string,
     verifyPayment?: (invoice: Readonly<MicroInvoice>, txHash: string) => boolean
   ): MicroInvoice {
+    if (typeof txHash !== 'string' || txHash.trim().length === 0) {
+      throw new Error('Settlement transaction already used or missing');
+    }
+    // 同一笔交易哈希的大小写和首尾空白不应被当作不同的付款再次结算。
+    txHash = txHash.trim();
     const invoice = this.invoices.get(invoiceId);
     if (!invoice) {
       throw new Error(`Invoice ${invoiceId} not found`);

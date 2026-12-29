@@ -84,6 +84,11 @@ export class AgentSubscriptionManager {
     planId: string,
     initialPaymentTxHash: string
   ): AgentSubscription {
+    if (typeof initialPaymentTxHash !== 'string' || initialPaymentTxHash.trim().length === 0) {
+      throw new Error('Payment transaction already used or missing');
+    }
+    // 同一笔交易哈希的大小写和首尾空白不应被当作不同的付款再次使用。
+    initialPaymentTxHash = initialPaymentTxHash.trim();
     const plan = this.plans.get(planId);
     if (!plan) {
       throw new Error(`Plan ${planId} not found`);
@@ -154,6 +159,11 @@ export class AgentSubscriptionManager {
    * Renews subscription for next period with settlement tx hash.
    */
   public renew(subscriptionId: string, renewalTxHash: string): AgentSubscription {
+    if (typeof renewalTxHash !== 'string' || renewalTxHash.trim().length === 0) {
+      throw new Error('Payment transaction already used or missing');
+    }
+    // 同一笔交易哈希的大小写和首尾空白不应被当作不同的付款再次使用。
+    renewalTxHash = renewalTxHash.trim();
     const sub = this.subscriptions.get(subscriptionId);
     if (!sub) {
       throw new Error('Subscription not found');
