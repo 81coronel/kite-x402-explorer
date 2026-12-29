@@ -14,6 +14,18 @@ test('registerPlan only accepts positive bigint prices', () => {
   }
 });
 
+test('registerPlan rejects zero and negative bigint prices', () => {
+  const prices: bigint[] = [0n, -1n, -100n];
+  for (const priceAtomic of prices) {
+    const manager = new AgentSubscriptionManager(() => true);
+    assert.throws(
+      () => manager.registerPlan('plan-non-positive', 'Non-positive', priceAtomic, 'DAILY' as SubscriptionInterval),
+      /Invalid subscription plan/,
+      `price ${priceAtomic.toString()} should be rejected`
+    );
+  }
+});
+
 test('rejected non-bigint prices do not replace a registered plan', () => {
   const manager = new AgentSubscriptionManager(() => true);
   manager.registerPlan('plan-daily', 'Daily', 10n, 'DAILY', 2);
