@@ -327,7 +327,7 @@ export const CodeSnippetGenerator: React.FC<CodeSnippetGeneratorProps> = ({
         <button
           type="button"
           onClick={() => handleCopy(activeCode)}
-          aria-disabled={copyStatus === 'pending'}
+          disabled={copyStatus === 'pending'}
           style={{
             position: 'absolute',
             top: '8px',
