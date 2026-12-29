@@ -317,6 +317,19 @@ export function createMarketOracle(
   ): FeeQuoteVerificationResult {
     const now = currentTimestamp ?? Math.floor(Date.now() / 1000);
 
+    // Malformed external quotes must be rejected instead of throwing in timestamp or digest formatting.
+    if (!quote || typeof quote !== 'object' || Array.isArray(quote)) {
+      return { valid: false, reason: 'TAMPERED_DIGEST' };
+    }
+    if (typeof quote.quoteId !== 'string' || typeof quote.providerAddress !== 'string' ||
+        typeof quote.clientAddress !== 'string' || typeof quote.quoteDigest !== 'string' ||
+        typeof quote.priorityTier !== 'string' ||
+        typeof quote.baseFeeUnits !== 'bigint' || quote.baseFeeUnits < 0n ||
+        typeof quote.priorityTipUnits !== 'bigint' || quote.priorityTipUnits < 0n ||
+        typeof quote.totalFeeUnits !== 'bigint' || quote.totalFeeUnits < 0n) {
+      return { valid: false, reason: 'TAMPERED_DIGEST' };
+    }
+
     if (!isTimestamp(now) || !isTimestamp(quote.issuedAtTimestamp) || !isTimestamp(quote.expiresAtTimestamp)) {
       return { valid: false, reason: 'INVALID_TIMESTAMP' };
     }
