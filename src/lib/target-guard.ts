@@ -12,6 +12,7 @@ export interface SecurityPolicyViolation {
     | 'INVALID_ASSET_CONTRACT'
     | 'MALFORMED_RECIPIENT_ADDRESS'
     | 'TOKEN_DOMAIN_MISMATCH'
+    | 'INVALID_TIMEOUT'
     | 'SUSPICIOUS_HIGH_TIMEOUT';
   severity: 'CRITICAL' | 'HIGH' | 'WARNING';
   message: string;
@@ -182,13 +183,28 @@ export function auditX402ChallengeTarget(
   }
 
   // 5. Timeout inspection
-  if (accept.maxTimeoutSeconds && accept.maxTimeoutSeconds > policy.maxTimeoutSeconds) {
-    violations.push({
-      code: 'SUSPICIOUS_HIGH_TIMEOUT',
-      severity: 'WARNING',
-      message: `Payment challenge specifies abnormally high timeout: ${accept.maxTimeoutSeconds}s (Max recommended: ${policy.maxTimeoutSeconds}s)`,
-    });
-    riskScore += 15;
+  // The signer converts maxTimeoutSeconds into an exclusive deadline in whole
+  // seconds. Anything other than a positive finite number (0, negatives, NaN,
+  // Infinity, numeric strings) cannot describe a challenge lifetime, and the
+  // truthiness check this replaces skipped 0, NaN and non-numeric values.
+  // An omitted timeout is left to the signer and is not a violation.
+  const timeout = accept.maxTimeoutSeconds;
+  if (timeout !== undefined) {
+    if (typeof timeout !== 'number' || !Number.isFinite(timeout) || timeout <= 0) {
+      violations.push({
+        code: 'INVALID_TIMEOUT',
+        severity: 'HIGH',
+        message: `Payment challenge has an invalid timeout: ${String(timeout)}. Expected a positive number of seconds.`,
+      });
+      riskScore += 30;
+    } else if (!Number.isInteger(timeout) || timeout > policy.maxTimeoutSeconds) {
+      violations.push({
+        code: 'SUSPICIOUS_HIGH_TIMEOUT',
+        severity: 'WARNING',
+        message: `Payment challenge specifies abnormally high timeout: ${timeout}s (Max recommended: ${policy.maxTimeoutSeconds}s)`,
+      });
+      riskScore += 15;
+    }
   }
 
   const boundedRisk = Math.min(100, riskScore);
