@@ -142,7 +142,8 @@ export function routeComputeRequest(
   request: ComputeRoutingRequest,
   tierSpecs: Record<ComputeTier, TierSpecification> = DEFAULT_TIER_SPECIFICATIONS
 ): RoutingDecision {
-  if (request.maxBudgetUnits <= 0n) {
+  // JSON-deserialized requests can carry a string or number budget instead of bigint.
+  if (typeof request.maxBudgetUnits !== 'bigint' || request.maxBudgetUnits <= 0n) {
     return {
       requestId: request.requestId,
       isRoutable: false,
@@ -151,7 +152,7 @@ export function routeComputeRequest(
       tokenCostUnits: 0n,
       estimatedLatencyMs: 0,
       fallbackTriggered: false,
-      rejectionReason: 'Maximum budget must be strictly positive',
+      rejectionReason: 'Maximum budget must be a positive bigint',
     };
   }
 
