@@ -68,6 +68,12 @@ export function computeStateDigest(channelId: string, nonce: bigint, transferred
   return keccak256(stringToHex(`update:${channelId}:${nonce}:${transferredWei}`));
 }
 
+const ZERO_ADDRESS_PATTERN = /^0x0{40}$/i;
+
+function isNonZeroAddress(value: unknown): value is `0x${string}` {
+  return typeof value === 'string' && isAddress(value) && !ZERO_ADDRESS_PATTERN.test(value);
+}
+
 /**
  * Opens a new bilateral off-chain micropayment state channel.
  */
@@ -81,16 +87,16 @@ export function openStateChannel(params: {
 }, verifyFunding?: (params: { sender: `0x${string}`; receiver: `0x${string}`; depositAmountWei: bigint }) => boolean): StateChannelConfig {
   // 先固定本次资金参数，回调及原对象的修改不能改变已核验的抵押额。
   params = { ...params };
-  if (!isAddress(params.sender)) {
+  if (!isNonZeroAddress(params.sender)) {
     throw new Error(`Invalid sender address: ${params.sender}`);
   }
-  if (!isAddress(params.receiver)) {
+  if (!isNonZeroAddress(params.receiver)) {
     throw new Error(`Invalid receiver address: ${params.receiver}`);
   }
   if (params.sender.toLowerCase() === params.receiver.toLowerCase()) {
     throw new Error('Sender and receiver addresses must be distinct');
   }
-  if (params.depositAmountWei <= 0n) {
+  if (typeof params.depositAmountWei !== 'bigint' || params.depositAmountWei <= 0n) {
     throw new Error('Deposit amount must be positive');
   }
 
@@ -127,6 +133,9 @@ export function updateChannelState(
   transferredAmountWei: bigint,
   timestamp: number = Date.now(),
 ): { channel: StateChannelConfig; update: ChannelStateUpdate } {
+  if (typeof transferredAmountWei !== 'bigint') {
+    throw new Error('Transferred amount must be a bigint');
+  }
   if (channel.status !== 'open') {
     throw new Error(`Cannot update channel in status: ${channel.status}`);
   }
@@ -172,6 +181,9 @@ export function generateCloseProof(
   // 关闭证明按同一份状态生成；验证器接收独立副本，不能改写最终付款或退款。
   channel = { ...channel };
   finalUpdate = { ...finalUpdate };
+  if (typeof finalUpdate.transferredAmountWei !== 'bigint' || typeof finalUpdate.nonce !== 'bigint') {
+    throw new Error('Invalid channel state update');
+  }
   if (finalUpdate.channelId !== channel.channelId) {
     throw new Error('Update channel ID mismatch');
   }
