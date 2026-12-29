@@ -189,7 +189,10 @@ export function releaseTaskCapacity(
   now = Date.now()
 ): AgentBondRecord {
   assertBondTimestamp(now);
-  if (releasedWei <= 0n) {
+  if (bond.status === 'withdrawn') {
+    throw new Error(`Cannot release capacity on agent bond with status '${bond.status}'`);
+  }
+  if (typeof releasedWei !== 'bigint' || releasedWei <= 0n) {
     throw new Error('Released allocation amount must be strictly positive');
   }
   if (releasedWei > bond.activeLockedWei) {
@@ -205,10 +208,19 @@ export function releaseTaskCapacity(
     newReputation = Math.max(0, newReputation - 25);
   }
 
+  const remainingLockedWei = bond.activeLockedWei - releasedWei;
+  const keepsUnbonding = bond.status === 'unbonding' && bond.unbondingAmountWei > 0n;
+  const nextStatus: BondStatus = keepsUnbonding
+    ? 'unbonding'
+    : bond.stakedAmountWei < MIN_BOND_AMOUNT_WEI || remainingLockedWei > bond.stakedAmountWei
+      ? 'slashed'
+      : 'active';
+
   return {
     ...bond,
-    activeLockedWei: bond.activeLockedWei - releasedWei,
+    activeLockedWei: remainingLockedWei,
     reputationScore: newReputation,
+    status: nextStatus,
     lastActivityAt: now,
   };
 }
