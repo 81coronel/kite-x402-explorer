@@ -32,3 +32,22 @@ test('metrics aggregation rejects invalid latency instead of reporting a corrupt
   assert.equal(aggregateProbeMetrics([]).averageLatencyMs, 0);
   assert.equal(aggregateProbeMetrics([probe(20), probe(31)]).averageLatencyMs, 25.5);
 });
+
+test('batch details stay consistent when callers reuse probe results', () => {
+  const input = [probe(20)];
+  const summary = aggregateProbeMetrics(input);
+  input[0].status = 'degraded';
+  input.push(probe(50));
+  assert.equal(summary.healthyCount, 1);
+  assert.deepEqual(summary.results, [probe(20)]);
+
+  summary.results[0].latencyMs = 99;
+  summary.results.pop();
+  assert.equal(input[0].latencyMs, 20);
+  assert.equal(input.length, 2);
+
+  const empty: EndpointProbeResult[] = [];
+  const initial = aggregateProbeMetrics(empty);
+  empty.push(probe(10));
+  assert.deepEqual(initial.results, []);
+});

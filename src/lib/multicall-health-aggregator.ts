@@ -109,7 +109,7 @@ export function aggregateProbeMetrics(results: EndpointProbeResult[]): BatchHeal
     availabilityRatio,
     averageLatencyMs,
     timestamp: new Date().toISOString(),
-    results,
+    results: results.map((result) => ({ ...result })),
   };
 }
 
