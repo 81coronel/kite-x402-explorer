@@ -46,6 +46,15 @@ export interface BatchHealthSummary {
   results: EndpointProbeResult[];
 }
 
+// 未知状态不会计入任何分类，导致计数与总数不一致或污染可用率。
+const PROBE_STATUSES: ReadonlySet<EndpointProbeResult['status']> = new Set(['healthy', 'degraded', 'unreachable']);
+
+function assertValidProbeStatus(status: EndpointProbeResult['status']): void {
+  if (!PROBE_STATUSES.has(status)) {
+    throw new RangeError('Probe status must be healthy, degraded or unreachable');
+  }
+}
+
 /**
  * Encodes batch contract read instructions conforming to the canonical Multicall3 aggregate3 interface.
  */
@@ -76,6 +85,10 @@ export function aggregateProbeMetrics(results: EndpointProbeResult[]): BatchHeal
       timestamp: new Date().toISOString(),
       results: [],
     };
+  }
+
+  for (const result of results) {
+    assertValidProbeStatus(result.status);
   }
 
   const healthyCount = results.filter((r) => r.status === 'healthy').length;
