@@ -21,8 +21,20 @@ export interface AgentReputationReport {
   penaltyMultiplier: number;
 }
 
+const EVM_ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/;
+const ZERO_ADDRESS_PATTERN = /^0x0{40}$/i;
+
+function isValidAgentAddress(address: unknown): address is string {
+  return typeof address === 'string' &&
+    EVM_ADDRESS_PATTERN.test(address) &&
+    !ZERO_ADDRESS_PATTERN.test(address);
+}
+
 export class AgentReputationScorer {
   public static calculateReputation(metrics: AgentMetricSnapshot): AgentReputationReport {
+    if (!isValidAgentAddress(metrics?.agentAddress)) {
+      throw new Error('Agent address must be a valid nonzero EVM address');
+    }
     const { totalExecutions, successfulSettlements, failedSettlements, disputeCount, averageLatencyMs } = metrics;
 
     if (![totalExecutions, successfulSettlements, failedSettlements, disputeCount].every(
@@ -31,11 +43,20 @@ export class AgentReputationScorer {
       successfulSettlements + failedSettlements > totalExecutions || disputeCount > totalExecutions) {
       throw new Error('Invalid agent metrics');
     }
+    // Every execution is either settled or failed, so a snapshot whose counted
+    // outcomes fall short of totalExecutions cannot be turned into a true
+    // success rate (20 executions with 10 settled and 0 failed would report
+    // 50% instead of leaving 10 outcomes unaccounted for). Reject it rather
+    // than score a partial history as if it were complete.
+    if (successfulSettlements + failedSettlements !== totalExecutions) {
+      throw new Error('Settlement counts must sum to total executions');
+    }
 
     if (totalExecutions === 0) {
       return {
         agentAddress: metrics.agentAddress,
-        score: 50,
+        // 60 is the minimum score in the STANDARD tier, keeping score and tier consistent.
+        score: 60,
         tier: 'STANDARD',
         successRate: 0,
         disputeRate: 0,
