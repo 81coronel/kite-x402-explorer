@@ -365,6 +365,14 @@ export class AgentCapabilityRegistry {
       }
     }
 
+    const knownParameters = new Set(schema.parameters.map((param) => param.name));
+    // Generated tool schemas set additionalProperties: false, so unknown arguments must be rejected.
+    for (const name of Object.keys(args)) {
+      if (!knownParameters.has(name)) {
+        errors.push(`Unknown parameter: '${name}'`);
+      }
+    }
+
     return {
       valid: errors.length === 0,
       errors,
