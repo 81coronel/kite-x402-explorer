@@ -51,6 +51,12 @@ export function deriveEscrowId(
   return `escrow-${hash.slice(2, 14)}`;
 }
 
+const ZERO_ADDRESS_PATTERN = /^0x0{40}$/i;
+
+function isNonZeroAddress(value: unknown): value is `0x${string}` {
+  return typeof value === 'string' && isAddress(value) && !ZERO_ADDRESS_PATTERN.test(value);
+}
+
 /**
  * Creates a new arbitrated milestone escrow for multi-agent tasks.
  */
@@ -66,17 +72,17 @@ export function createEscrowContract(params: {
 }, verifyFunding?: (params: { buyer: `0x${string}`; escrowAmountWei: bigint; taskSpecHash: `0x${string}` }) => boolean): EscrowContract {
   // 安装条款与验证输入分别持有副本，外部数组不能改写已入金仲裁规则。
   params = { ...params, arbiters: [...params.arbiters] };
-  if (!isAddress(params.buyer)) {
+  if (!isNonZeroAddress(params.buyer)) {
     throw new Error(`Invalid buyer address: ${params.buyer}`);
   }
-  if (!isAddress(params.provider)) {
+  if (!isNonZeroAddress(params.provider)) {
     throw new Error(`Invalid provider address: ${params.provider}`);
   }
   if (params.arbiters.length === 0) {
     throw new Error('At least one arbiter must be specified');
   }
   for (const arb of params.arbiters) {
-    if (!isAddress(arb)) {
+    if (!isNonZeroAddress(arb)) {
       throw new Error(`Invalid arbiter address: ${arb}`);
     }
   }
