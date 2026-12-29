@@ -142,3 +142,15 @@ test('a no-authorization placeholder cannot silently discard authorization evide
   const imported = parseAndValidateReceipt({...receipt, payment: {...receipt.payment, authorization}});
   assert.equal(imported.proofRecord?.eip3009Details?.nonce, nonce);
 });
+
+test('receipt CSV preserves large raw amounts and escapes imported receipt fields', () => {
+  const amountRaw = '123456789012345678901234567890';
+  const csv = serializeReceiptsCsv([{ ...proof, amountRaw, id: '=1+2', endpointPath: '/天气,"a"',
+    signedAuthorizationPayload: 'private-header', responseBodySnippet: 'private-body' }]);
+  const [header, row, end] = csv.split('\r\n');
+  assert.ok(header.endsWith('source,id,httpMethod,endpointPath,tokenAddress,responseStatus'));
+  assert.ok(row.includes(`"${amountRaw}"`));
+  assert.ok(row.includes(`"'=1+2","GET","/天气,""a"""`));
+  assert.doesNotMatch(csv, /private-header|private-body/);
+  assert.equal(end, '');
+});

@@ -1,7 +1,8 @@
 import React from 'react';
-import { buildVerifiableReceipt, validateReceiptEvidence } from '../../lib/receipt-exporter.js';
-import { redactProof } from '../../lib/proof-privacy.js';
+import { buildVerifiableReceipt, serializeReceiptsCsv } from '../../lib/receipt-exporter.js';
 import type { PaymentProofRecord } from '../../types/proof.js';
+
+export { serializeReceiptsCsv };
 
 export interface TxReceiptExportModalProps {
   isOpen: boolean;
@@ -15,24 +16,6 @@ export function buildReceiptExportJson(items: PaymentProofRecord[]): string {
     count: items.length,
     receipts: items.map(buildVerifiableReceipt),
   }, null, 2);
-}
-
-const csvHeaders = ['serviceName', 'network', 'tokenSymbol', 'amountRaw', 'status',
-  'txHash', 'payerAddress', 'payToAddress', 'timestamp', 'source'] as const;
-
-function csvCell(value: string): string {
-  // A quoted CSV field can still execute as a formula in spreadsheet software.
-  const safe = /^[\s\x00-\x1f]*[=+\-@]/.test(value) || /^[\t\r\n]/.test(value) ? `'${value}` : value;
-  return `"${safe.replace(/"/g, '""')}"`;
-}
-
-export function serializeReceiptsCsv(items: PaymentProofRecord[]): string {
-  const rows = items.map((item) => {
-    const source = validateReceiptEvidence(item);
-    const evidence = { ...redactProof(item), source };
-    return csvHeaders.map((key) => csvCell(String(evidence[key] ?? ''))).join(',');
-  });
-  return [csvHeaders.join(','), ...rows].join('\r\n') + '\r\n';
 }
 
 function download(text: string, mime: string, extension: string): void {

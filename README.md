@@ -67,6 +67,7 @@ probing. This list is separate from the general relay allowlist.
    - Filter receipts by local calendar date. Today, Last 7 days and Last 30 days include today. Custom ranges include both dates and allow either boundary to be left blank. Choose All dates to clear the date filter.
    - Choose **Reset proof filters** to clear search, status and date settings together and return focus to search. Stored receipts stay unchanged.
    - Use **Export Filtered** to download the receipts matching the current date range, search and status as one JSON report. **Export All** always includes the entire local history.
+   - **Export CSV** downloads all matching receipts in list order, or the full history when no filters are active. Import the UTF-8 CSV with `amountRaw` and `id` as text in Excel to preserve long numbers and leading zeros. Use JSON for re-import.
    - Opening the app cleans older proof logs in place. If the browser blocks the write, the app still reads only redacted records and retries on the next read. Previously downloaded files are unchanged.
    - `x402-receipt-v1.json` export marks local demonstrations as `simulated`; it is not proof of settlement.
    - Deleting one receipt or clearing history updates subscribers only after browser storage accepts the change. If storage refuses the operation, existing records remain visible and can be retried; the existing console diagnostic is retained. This removes local history only, not exported copies or on-chain activity.
