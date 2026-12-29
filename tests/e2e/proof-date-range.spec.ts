@@ -66,3 +66,38 @@ test('custom local dates combine with search, status and JSON export on a phone'
   await from.clear();
   await expect(filtered).toHaveText('Export Filtered (6)');
 });
+
+test('reset clears matching filters and custom dates without changing stored receipts', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const drawer = page.getByRole('dialog');
+  const search = drawer.getByRole('textbox', { name: 'Search proof logs' });
+  const date = drawer.getByRole('combobox', { name: 'Date' });
+  const reset = drawer.getByRole('button', { name: 'Reset proof filters' });
+  const filtered = drawer.getByRole('button', { name: /Export Filtered/ });
+  const stored = () => page.evaluate(() => localStorage.getItem('kite_x402_proof_records_v1'));
+  const before = await stored();
+  await expect(reset).toHaveCount(0);
+  await search.fill('catalog');
+  await drawer.getByRole('button', { name: 'Simulated', exact: true }).click();
+  await date.selectOption('custom');
+  const from = drawer.getByLabel('From', { exact: true });
+  const to = drawer.getByLabel('To', { exact: true });
+  await from.fill('2026-03-08');
+  await to.fill('2026-03-08');
+  await expect(filtered).toHaveText('Export Filtered (1)');
+  await reset.click();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('');
+  await expect(date).toHaveValue('all');
+  await expect(drawer.getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(drawer.getByText('Inventory', { exact: true })).toHaveCount(8);
+  await expect(filtered).toHaveCount(0);
+  await expect(reset).toHaveCount(0);
+  await date.selectOption('custom');
+  await expect(from).toHaveValue('');
+  await expect(to).toHaveValue('');
+  await expect(filtered).toHaveCount(0);
+  await reset.press('Enter');
+  await expect(date).toHaveValue('all');
+  expect(await stored()).toBe(before);
+});
