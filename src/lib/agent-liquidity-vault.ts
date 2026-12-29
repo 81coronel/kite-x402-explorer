@@ -87,7 +87,7 @@ export function createVaultPool(params: {
   if (!Number.isSafeInteger(createdAt) || createdAt < 0) {
     throw new RangeError('Vault creation timestamp must be a nonnegative safe integer');
   }
-  if (!verifyDeposit?.({ ...params })) {
+  if (verifyDeposit?.({ ...params }) !== true) {
     throw new Error('Verified initial deposit required');
   }
 
@@ -118,7 +118,7 @@ export function depositToVault(pool: VaultPool, amountWei: bigint, verifyDeposit
   if (amountWei <= 0n) {
     throw new Error('Deposit amount must be positive');
   }
-  if (!verifyDeposit?.({ ...pool }, amountWei)) {
+  if (verifyDeposit?.({ ...pool }, amountWei) !== true) {
     throw new Error('Verified vault deposit required');
   }
 
