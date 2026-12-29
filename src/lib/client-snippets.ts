@@ -210,6 +210,9 @@ func main() {
 
 	if resp.StatusCode == http.StatusPaymentRequired {
 		rawChallenge := resp.Header.Get("PAYMENT-REQUIRED")
+		if rawChallenge == "" {
+			panic("402 response without a PAYMENT-REQUIRED header")
+		}
 		decoded, err := base64.StdEncoding.DecodeString(rawChallenge)
 		if err != nil {
 			panic(err)
@@ -248,10 +251,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
 
     if res.status() == reqwest::StatusCode::PAYMENT_REQUIRED {
-        if let Some(challenge_header) = res.headers().get("PAYMENT-REQUIRED") {
-            let decoded = BASE64.decode(challenge_header.as_bytes())?;
-            println!("Challenge parsed: {}", String::from_utf8_lossy(&decoded));
-        }
+        let challenge_header = res.headers().get("PAYMENT-REQUIRED")
+            .filter(|value| !value.is_empty())
+            .ok_or("402 response without a PAYMENT-REQUIRED header")?;
+        let decoded = BASE64.decode(challenge_header.as_bytes())?;
+        println!("Challenge parsed: {}", String::from_utf8_lossy(&decoded));
     }
 
     Ok(())
