@@ -67,6 +67,9 @@ export function createAgentBond(params: {
   if (!isAddress(agentAddress, { strict: false })) {
     throw new Error(`Invalid agent address: ${agentAddress}`);
   }
+  if (typeof depositWei !== 'bigint') {
+    throw new Error('Deposit amount must be a bigint');
+  }
   if (depositWei < MIN_BOND_AMOUNT_WEI) {
     throw new Error(
       `Deposit amount ${depositWei.toString()} wei is below minimum requirement of ${MIN_BOND_AMOUNT_WEI.toString()} wei`
@@ -158,8 +161,8 @@ export function lockTaskCapacity(
   if (bond.status !== 'active') {
     throw new Error(`Cannot lock capacity on agent bond with status '${bond.status}'`);
   }
-  if (requiredWei <= 0n) {
-    throw new Error('Task allocation requirement must be strictly positive');
+  if (typeof requiredWei !== 'bigint' || requiredWei <= 0n) {
+    throw new Error('Task allocation requirement must be a strictly positive bigint');
   }
 
   const available = bond.stakedAmountWei - bond.activeLockedWei;
@@ -290,8 +293,8 @@ export function initiateUnbonding(
       `Cannot initiate unbonding while ${bond.activeLockedWei.toString()} wei is actively locked in compute tasks`
     );
   }
-  if (unbondWei <= 0n) {
-    throw new Error('Unbonding amount must be strictly positive');
+  if (typeof unbondWei !== 'bigint' || unbondWei <= 0n) {
+    throw new Error('Unbonding amount must be a strictly positive bigint');
   }
   if (unbondWei > bond.stakedAmountWei) {
     throw new Error(
