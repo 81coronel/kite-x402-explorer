@@ -145,6 +145,7 @@ export const CodeSnippetGenerator: React.FC<CodeSnippetGeneratorProps> = ({
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem' }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', maxWidth: '100%', gap: '0.35rem' }}>
           <button
+            type="button"
             aria-pressed={activeTab === 'curl'}
             onClick={() => setActiveTab('curl')}
             style={{
@@ -164,6 +165,7 @@ export const CodeSnippetGenerator: React.FC<CodeSnippetGeneratorProps> = ({
             <Terminal size={12} /> cURL
           </button>
           <button
+            type="button"
             aria-pressed={activeTab === 'ts'}
             onClick={() => setActiveTab('ts')}
             style={{
@@ -183,6 +185,7 @@ export const CodeSnippetGenerator: React.FC<CodeSnippetGeneratorProps> = ({
             <FileCode size={12} /> TypeScript
           </button>
           <button
+            type="button"
             aria-pressed={activeTab === 'python'}
             onClick={() => setActiveTab('python')}
             style={{
@@ -202,6 +205,7 @@ export const CodeSnippetGenerator: React.FC<CodeSnippetGeneratorProps> = ({
             <FileCode size={12} /> Python
           </button>
           <button
+            type="button"
             aria-pressed={activeTab === 'go'}
             onClick={() => setActiveTab('go')}
             style={{
@@ -221,6 +225,7 @@ export const CodeSnippetGenerator: React.FC<CodeSnippetGeneratorProps> = ({
             <FileCode size={12} /> Go
           </button>
           <button
+            type="button"
             aria-pressed={activeTab === 'rust'}
             onClick={() => setActiveTab('rust')}
             style={{
@@ -240,6 +245,7 @@ export const CodeSnippetGenerator: React.FC<CodeSnippetGeneratorProps> = ({
             <FileCode size={12} /> Rust
           </button>
           <button
+            type="button"
             aria-pressed={activeTab === 'agent'}
             onClick={() => setActiveTab('agent')}
             style={{
@@ -259,6 +265,7 @@ export const CodeSnippetGenerator: React.FC<CodeSnippetGeneratorProps> = ({
             <Bot size={12} /> Agent Tool
           </button>
           <button
+            type="button"
             aria-pressed={activeTab === 'swarm'}
             title="Local prototype example; not a published Kite SDK."
             onClick={() => setActiveTab('swarm')}
@@ -279,6 +286,7 @@ export const CodeSnippetGenerator: React.FC<CodeSnippetGeneratorProps> = ({
             <Bot size={12} /> Swarm DAG (local prototype)
           </button>
           <button
+            type="button"
             aria-pressed={activeTab === 'channel'}
             title="Local prototype example; the example imports the Explorer's own stream-channel-router, not a published package."
             onClick={() => setActiveTab('channel')}
@@ -317,6 +325,7 @@ export const CodeSnippetGenerator: React.FC<CodeSnippetGeneratorProps> = ({
           {activeCode}
         </pre>
         <button
+          type="button"
           onClick={() => handleCopy(activeCode)}
           aria-disabled={copyStatus === 'pending'}
           style={{
