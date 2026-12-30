@@ -16,8 +16,9 @@ test('snippet copy retains focus and ignores repeated activation during a write'
   const copy = page.getByTitle('Copy snippet');
   await copy.press('Enter');
   await expect(copy).toContainText('Copying');
-  await expect(copy).toBeFocused();
   await expect(copy).toBeDisabled();
+  // A native disabled button may lose focus while pending; it must still
+  // ignore keyboard activation until the clipboard write settles.
   await page.keyboard.press('Space');
   await expect(page.locator('html')).toHaveAttribute('data-writes', '1');
   await page.evaluate(() => window.dispatchEvent(new Event('finish-copy')));

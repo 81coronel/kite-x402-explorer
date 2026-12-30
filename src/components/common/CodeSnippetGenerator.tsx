@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { ServiceManifest, ServiceEndpoint } from '../../types/service.js';
 import { generateCurlSnippet } from '../../lib/curl-snippet.js';
 import { buildStreamChannelSnippet } from '../../lib/stream-channel-snippet.js';
@@ -68,9 +68,20 @@ export const CodeSnippetGenerator: React.FC<CodeSnippetGeneratorProps> = ({
   // 仅向辅助技术声明当前示例语言；不改变代码生成、布局或复制状态。
   const [activeTab, setActiveTab] = useState<LangTab>('curl');
   const [copyResult, setCopyResult] = useState<{ text: string; status: 'pending' | 'copied' | 'failed' }>();
+  const copyButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreCopyFocusRef = useRef(false);
 
   useEffect(() => {
-    if (copyResult?.status !== 'copied') return;
+    if (!copyResult || copyResult.status === 'pending') return;
+    if (restoreCopyFocusRef.current) {
+      // Native disabled controls lose focus. Restore it after re-enabling only
+      // when the user has not moved focus to another control during the write.
+      if (document.activeElement === document.body || document.activeElement === copyButtonRef.current) {
+        copyButtonRef.current?.focus();
+      }
+      restoreCopyFocusRef.current = false;
+    }
+    if (copyResult.status !== 'copied') return;
     const timeout = setTimeout(() => setCopyResult(undefined), 2000);
     return () => clearTimeout(timeout);
   }, [copyResult]);
@@ -80,6 +91,7 @@ export const CodeSnippetGenerator: React.FC<CodeSnippetGeneratorProps> = ({
 
   const handleCopy = async (text: string) => {
     if (copyResult?.status === 'pending') return;
+    restoreCopyFocusRef.current = typeof document !== 'undefined' && document.activeElement === copyButtonRef.current;
     setCopyResult({ text, status: 'pending' });
     try {
       await navigator.clipboard.writeText(text);
@@ -325,6 +337,7 @@ export const CodeSnippetGenerator: React.FC<CodeSnippetGeneratorProps> = ({
           {activeCode}
         </pre>
         <button
+          ref={copyButtonRef}
           type="button"
           onClick={() => handleCopy(activeCode)}
           disabled={copyStatus === 'pending'}
