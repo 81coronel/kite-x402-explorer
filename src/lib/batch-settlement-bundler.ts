@@ -60,6 +60,9 @@ export interface ReceiptInclusionProof {
  * Computes deterministic cryptographic hash for an individual x402 payment receipt.
  */
 export function hashReceipt(receipt: BundledReceipt): `0x${string}` {
+  if (!receipt || typeof receipt !== 'object') {
+    throw new Error('Invalid receipt payload');
+  }
   if (!isAddress(receipt.payer, { strict: false })) {
     throw new Error(`Invalid payer address: ${receipt.payer}`);
   }
@@ -69,11 +72,17 @@ export function hashReceipt(receipt: BundledReceipt): `0x${string}` {
   if (!isAddress(receipt.tokenAddress, { strict: false })) {
     throw new Error(`Invalid token contract address: ${receipt.tokenAddress}`);
   }
-  if (receipt.amount <= 0n) {
-    throw new Error(`Payment amount must be strictly positive, received ${receipt.amount.toString()}`);
+  if (typeof receipt.amount !== 'bigint' || receipt.amount <= 0n) {
+    throw new Error(`Payment amount must be strictly positive, received ${String(receipt.amount)}`);
   }
-  if (!receipt.nonce || !receipt.nonce.startsWith('0x')) {
-    throw new Error(`Invalid receipt nonce format: ${receipt.nonce}`);
+  if (typeof receipt.nonce !== 'string' || !receipt.nonce.startsWith('0x') || receipt.nonce.length < 3) {
+    throw new Error(`Invalid receipt nonce format: ${String(receipt.nonce)}`);
+  }
+  if (typeof receipt.signature !== 'string' || !receipt.signature.startsWith('0x') || receipt.signature.length < 3) {
+    throw new Error(`Invalid receipt signature format: ${String(receipt.signature)}`);
+  }
+  if (!Number.isSafeInteger(receipt.timestamp) || receipt.timestamp < 0) {
+    throw new Error(`Invalid receipt timestamp: ${String(receipt.timestamp)}`);
   }
 
   // Bind the proof to the receipt identity and the authorization supplied by its issuer.
@@ -95,7 +104,9 @@ export function hashReceipt(receipt: BundledReceipt): `0x${string}` {
  * Combines two 32-byte hashes into a parent Merkle node with lexicographical ordering.
  */
 export function combineMerklePair(a: `0x${string}`, b: `0x${string}`): `0x${string}` {
-  const [first, second] = a.toLowerCase() < b.toLowerCase() ? [a, b] : [b, a];
+  const left = a.toLowerCase();
+  const right = b.toLowerCase();
+  const [first, second] = left < right ? [left, right] : [right, left];
   return keccak256(stringToHex(`${first}:${second}`));
 }
 
@@ -107,7 +118,7 @@ export function computeReceiptMerkleRoot(receiptHashes: `0x${string}`[]): `0x${s
     throw new Error('Cannot compute Merkle root of an empty receipt list');
   }
 
-  let layer = [...receiptHashes];
+  let layer = receiptHashes.map((hash) => hash.toLowerCase() as `0x${string}`);
   while (layer.length > 1) {
     const nextLayer: `0x${string}`[] = [];
     for (let i = 0; i < layer.length; i += 2) {
@@ -412,15 +423,33 @@ export function verifyReceiptInclusionProof(
   try {
     // 导入的数据不受静态类型约束；整个验证边界统一拒绝畸形数据，不能向调用方抛异常。
     const isHash = (value: unknown): value is `0x${string}` => typeof value === 'string' && /^0x[0-9a-f]{64}$/i.test(value);
-    if (!proof || typeof proof !== 'object' || !isHash(expectedRoot) || !isHash(proof.merkleRoot) ||
-      !isHash(proof.receiptHash) || proof.merkleRoot.toLowerCase() !== expectedRoot.toLowerCase() ||
-      !Array.isArray(proof.auditPath) || !proof.auditPath.every(isHash)) {
+    if (
+      !proof ||
+      typeof proof !== 'object' ||
+      !proof.receipt ||
+      typeof proof.receipt !== 'object' ||
+      typeof proof.receiptId !== 'string' ||
+      proof.receiptId.trim() === '' ||
+      !isHash(expectedRoot) ||
+      !isHash(proof.merkleRoot) ||
+      !isHash(proof.receiptHash) ||
+      proof.merkleRoot.toLowerCase() !== expectedRoot.toLowerCase() ||
+      !Array.isArray(proof.auditPath) ||
+      proof.auditPath.length > 256 ||
+      !proof.auditPath.every(isHash) ||
+      !Number.isSafeInteger(proof.leafIndex) ||
+      proof.leafIndex < 0 ||
+      (proof.auditPath.length < 53 && proof.leafIndex >= 2 ** proof.auditPath.length)
+    ) {
       return false;
     }
-    if (proof.receipt.receiptId !== proof.receiptId || hashReceipt(proof.receipt).toLowerCase() !== proof.receiptHash.toLowerCase()) {
+    if (
+      proof.receipt.receiptId !== proof.receiptId ||
+      hashReceipt(proof.receipt).toLowerCase() !== proof.receiptHash.toLowerCase()
+    ) {
       return false;
     }
-    let current = proof.receiptHash;
+    let current = proof.receiptHash.toLowerCase() as `0x${string}`;
     for (const sibling of proof.auditPath) {
       current = combineMerklePair(current, sibling);
     }
