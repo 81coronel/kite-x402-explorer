@@ -2,6 +2,12 @@ import { type Hex, hexToNumber, isAddress } from 'viem';
 import { KITE_CHAINS } from '../types/kite.js';
 import type { PaymentSignatureHeaderPayload } from '../types/x402.js';
 
+const ZERO_ADDRESS_PATTERN = /^0x0{40}$/i;
+
+function isNonZeroAddress(value: string): boolean {
+  return isAddress(value, { strict: false }) && !ZERO_ADDRESS_PATTERN.test(value);
+}
+
 export const EIP3009_TYPES = {
   TransferWithAuthorization: [
     { name: 'from', type: 'address' },
@@ -12,6 +18,10 @@ export const EIP3009_TYPES = {
     { name: 'nonce', type: 'bytes32' },
   ],
 } as const;
+
+// secp256k1 group order and its low-s half, as required by EIP-2.
+const SECP256K1_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+const SECP256K1_HALF_N = SECP256K1_N >> 1n;
 
 /**
  * Generates a cryptographically secure 32-byte hex nonce.
@@ -33,8 +43,16 @@ export function splitSignature(sigHex: Hex): { r: Hex; s: Hex; v: number } {
     throw new Error('Expected a 65-byte hex signature');
   }
   const clean = sigHex.slice(2);
-  const r = ('0x' + clean.slice(0, 64)) as Hex;
-  const s = ('0x' + clean.slice(64, 128)) as Hex;
+  const rHex = clean.slice(0, 64);
+  const sHex = clean.slice(64, 128);
+  const rValue = BigInt('0x' + rHex);
+  const sValue = BigInt('0x' + sHex);
+  if (rValue === 0n || rValue >= SECP256K1_N ||
+      sValue === 0n || sValue > SECP256K1_HALF_N) {
+    throw new Error('Signature must use canonical nonzero r and low-s values');
+  }
+  const r = ('0x' + rHex) as Hex;
+  const s = ('0x' + sHex) as Hex;
   let v = hexToNumber(('0x' + clean.slice(128, 130)) as Hex);
   if (v === 0 || v === 1) v += 27;
   if (v !== 27 && v !== 28) throw new Error('Invalid signature recovery value');
@@ -49,6 +67,8 @@ export interface BuildEIP3009Params {
   assetAddress: `0x${string}`;
   tokenName?: string;
   tokenVersion?: string;
+  /** Exclusive Unix deadline, in seconds, captured when the offer arrived. */
+  validBefore?: number;
   signTypedDataFn: (params: {
     domain: {
       name: string;
@@ -78,15 +98,15 @@ export async function createSignedEIP3009Payload(
   // 签名等待期间调用方可能复用参数；校验、签名输入和返回头须绑定同一组值。
   const {
     fromAddress, payToAddress, amountUnits, network, assetAddress,
-    tokenName, tokenVersion, signTypedDataFn,
+    tokenName, tokenVersion, validBefore: deadline, signTypedDataFn,
   } = params;
   if (!Object.prototype.hasOwnProperty.call(KITE_CHAINS, network)
     || KITE_CHAINS[network].network !== network) {
     throw new Error('Unsupported payment network: ' + network);
   }
   const kiteConfig = KITE_CHAINS[network];
-  if (![fromAddress, payToAddress, assetAddress].every((value) => isAddress(value, { strict: false }))) {
-    throw new Error('Payment addresses must be 20-byte EVM addresses');
+  if (![fromAddress, payToAddress, assetAddress].every(isNonZeroAddress)) {
+    throw new Error('Payment addresses must be valid nonzero 20-byte EVM addresses');
   }
   if (!/^[1-9][0-9]*$/.test(amountUnits) || BigInt(amountUnits) >= 2n ** 256n) {
     throw new Error('Payment amount must be a positive uint256 integer');
@@ -97,7 +117,12 @@ export async function createSignedEIP3009Payload(
 
   const nonce = generateRandomNonce();
   const validAfter = 0n;
-  const validBefore = BigInt(Math.floor(Date.now() / 1000) + 3600); // 1 hour TTL
+  const now = Math.floor(Date.now() / 1000);
+  const expires = deadline === undefined ? now + 3600 : deadline;
+  if (!Number.isSafeInteger(expires) || expires <= now || expires > now + 3600) {
+    throw new Error('Invalid or expired authorization deadline');
+  }
+  const validBefore = BigInt(expires);
   const value = BigInt(amountUnits);
 
   const domain = {
@@ -123,6 +148,9 @@ export async function createSignedEIP3009Payload(
     message,
   });
 
+  if (deadline !== undefined && Date.now() >= deadline * 1000) {
+    throw new Error('Authorization deadline passed while signing');
+  }
   const { r, s, v } = splitSignature(rawSig);
 
   const payload: PaymentSignatureHeaderPayload = {

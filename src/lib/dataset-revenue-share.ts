@@ -28,6 +28,15 @@ export interface DatasetBatchSummary {
   payouts: ContributorPayout[];
 }
 
+const EVM_ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/;
+const ZERO_ADDRESS_PATTERN = /^0x0{40}$/i;
+
+function isValidContributorAddress(address: unknown): address is string {
+  return typeof address === 'string' &&
+    EVM_ADDRESS_PATTERN.test(address) &&
+    !ZERO_ADDRESS_PATTERN.test(address);
+}
+
 /**
  * Calculates quality-weighted revenue share allocations for dataset contributors.
  * Weight = tokensCount * qualityScoreBps.
@@ -37,8 +46,14 @@ export function calculateWeightedRevenueShare(
   totalPoolWei: bigint,
   contributors: DataContributor[]
 ): DatasetBatchSummary {
-  // 字段必须是 number，避免 true / '5' 之类值被 BigInt() 静默转换后参与分账。
-  if (contributors.some((c) => typeof c.acceptedTokensCount !== 'number' || !Number.isSafeInteger(c.acceptedTokensCount) || c.acceptedTokensCount < 0 || typeof c.qualityScoreBps !== 'number' || !Number.isInteger(c.qualityScoreBps) || c.qualityScoreBps < 0 || c.qualityScoreBps > 10000)) {
+  // 负资金池会产生负的退款/分配额；贡献者地址无效时付款无法安全执行。
+  if (typeof totalPoolWei !== 'bigint' || totalPoolWei < 0n) {
+    throw new RangeError('Total revenue pool must be a non-negative bigint');
+  }
+  if (!Array.isArray(contributors) || contributors.some((c) => !isValidContributorAddress(c.contributorAddress))) {
+    throw new Error('Each contributor must specify a valid nonzero EVM address');
+  }
+  if (contributors.some((c) => !Number.isSafeInteger(c.acceptedTokensCount) || c.acceptedTokensCount < 0 || !Number.isInteger(c.qualityScoreBps) || c.qualityScoreBps < 0 || c.qualityScoreBps > 10000)) {
     throw new Error('Contributor token count or quality score is invalid');
   }
   if (contributors.length === 0 || totalPoolWei <= 0n) {
@@ -110,6 +125,13 @@ export function evaluateBatchThresholds(
   // 质量门槛使用整数基点；NaN 比较不能被当作验收通过。
   if (!Number.isInteger(minAcceptableQualityBps) || minAcceptableQualityBps < 0 || minAcceptableQualityBps > 10000) {
     throw new RangeError('Quality threshold must be an integer between 0 and 10000 bps');
+  }
+  // 批次摘要字段自身无效时也必须拒绝，避免 NaN 比较落入放行分支。
+  if (!Number.isSafeInteger(batch.totalContributors) || batch.totalContributors < 0) {
+    throw new RangeError('Batch totalContributors must be a non-negative integer');
+  }
+  if (!Number.isInteger(batch.averageQualityBps) || batch.averageQualityBps < 0 || batch.averageQualityBps > 10000) {
+    throw new RangeError('Batch average quality must be an integer between 0 and 10000 bps');
   }
   if (batch.totalContributors === 0) {
     return { isAcceptable: false, reason: 'No contributors met minimum qualification criteria' };
