@@ -95,7 +95,7 @@ export function createConsensusProposal(params: CreateProposalParams): Consensus
     throw new Error('Valid client EVM address required');
   }
 
-  if (rewardPoolWei <= 0n) {
+  if (typeof rewardPoolWei !== 'bigint' || rewardPoolWei <= 0n) {
     throw new Error('Reward pool must be strictly positive');
   }
 
@@ -165,7 +165,7 @@ export function submitAgentCommitment(
     throw new Error('Agent cryptographic signature required');
   }
 
-  if (commitment.computeUnits <= 0n) {
+  if (typeof commitment.computeUnits !== 'bigint' || commitment.computeUnits <= 0n) {
     throw new Error('Compute units must be positive');
   }
 
