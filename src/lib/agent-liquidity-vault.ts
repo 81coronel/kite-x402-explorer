@@ -38,6 +38,12 @@ export interface VaultHealthMetrics {
 export const MIN_VAULT_RESERVE_BPS = 1000; // 10% minimum safety reserve
 export const BPS_DENOMINATOR = 10_000;
 
+function assertBigintAmount(value: unknown, label: string): asserts value is bigint {
+  if (typeof value !== 'bigint') {
+    throw new TypeError(`${label} must be a bigint`);
+  }
+}
+
 function assertDrawTimestamp(value: number, label: string): void {
   if (!Number.isSafeInteger(value) || value < 0) {
     throw new RangeError(`${label} must be a nonnegative safe integer`);
@@ -74,6 +80,7 @@ export function createVaultPool(params: {
   if (!isAddress(params.settlementAsset)) {
     throw new Error(`Invalid settlement asset address: ${params.settlementAsset}`);
   }
+  assertBigintAmount(params.initialDepositWei, 'Initial deposit');
   if (params.initialDepositWei <= 0n) {
     throw new Error('Initial deposit must be strictly positive');
   }
@@ -115,6 +122,7 @@ export function depositToVault(pool: VaultPool, amountWei: bigint, verifyDeposit
   if (pool.status !== 'active') {
     throw new Error(`Cannot deposit to vault in state: ${pool.status}`);
   }
+  assertBigintAmount(amountWei, 'Deposit amount');
   if (amountWei <= 0n) {
     throw new Error('Deposit amount must be positive');
   }
@@ -142,9 +150,11 @@ export function authorizeAgentCreditLine(params: {
   if (!isAddress(params.agentAddress)) {
     throw new Error(`Invalid agent address: ${params.agentAddress}`);
   }
+  assertBigintAmount(params.creditLimitWei, 'Credit limit');
   if (params.creditLimitWei <= 0n) {
     throw new Error('Credit limit must be positive');
   }
+  assertBigintAmount(params.velocityLimitWei, 'Velocity limit');
   if (params.velocityLimitWei <= 0n) {
     throw new Error('Velocity limit must be positive');
   }
@@ -194,6 +204,7 @@ export function drawLiquidityForPayment(
   }
   // 传入的信用记录可能来自持久化或外部调用；负余额或超限状态不能放大可用额度。
   assertCreditLineBalances(creditLine);
+  assertBigintAmount(drawAmountWei, 'Draw amount');
   if (drawAmountWei <= 0n) {
     throw new Error('Draw amount must be positive');
   }
@@ -256,6 +267,7 @@ export function repayLiquidity(
   if (creditLine.poolId !== pool.poolId) {
     throw new Error('Credit line pool mismatch');
   }
+  assertBigintAmount(repayAmountWei, 'Repay amount');
   if (repayAmountWei <= 0n) {
     throw new Error('Repay amount must be positive');
   }
