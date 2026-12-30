@@ -244,6 +244,15 @@ export function computeAmortizedGasSavings(
   baseTxGas: bigint = 21000n,
   perTransferGas: bigint = 65000n
 ): GasSavingsEstimate {
+  // Reject malformed inputs instead of returning negative gas estimates or throwing from BigInt().
+  if (!Number.isSafeInteger(receiptCount) || receiptCount < 0 ||
+      !Number.isSafeInteger(netTransferCount) || netTransferCount < 0) {
+    throw new RangeError('Receipt and net transfer counts must be non-negative safe integers');
+  }
+  if (typeof baseTxGas !== 'bigint' || baseTxGas < 0n ||
+      typeof perTransferGas !== 'bigint' || perTransferGas < 0n) {
+    throw new RangeError('Gas parameters must be non-negative bigints');
+  }
   // Individual execution: each receipt requires a distinct standard on-chain transfer
   const individualTxEstimatedGas = BigInt(receiptCount) * (baseTxGas + perTransferGas);
 
