@@ -54,6 +54,8 @@ export function proofRecordErrors(value: unknown): string[] {
           errors.push(`Invalid EIP-3009 ${field}: expected bytes32`);
     }
   }
+  for (const field of ['tokenAddress', 'payerAddress', 'payToAddress'])
+    if (/^0x0{40}$/i.test(record[field] as string)) errors.push(`Invalid ${field}`);
   return errors;
 }
 
