@@ -7,9 +7,20 @@ interface PriorityFeeAdvisorProps {
   onSelectTier?: (tier: FeeTierRecommendation) => void;
 }
 
+export function observedFeeTiers(observation: FeeMarketObservation | null): FeeTierRecommendation[] {
+  const baseFee = observation?.baseFeeGwei ?? 0;
+  return computeFeeRecommendations(observation).map((tier) => {
+    // computeFeeRecommendations rounds to 4 decimals, which can drop the cap
+    // below the base fee (or to zero) for sub-0.0001 Gwei fee markets.
+    const minimumFee = baseFee + tier.maxPriorityFeePerGasGwei;
+    if (tier.maxFeePerGasGwei >= minimumFee) return tier;
+    return { ...tier, maxFeePerGasGwei: 2 * baseFee + tier.maxPriorityFeePerGasGwei };
+  });
+}
+
 export const PriorityFeeAdvisor: FC<PriorityFeeAdvisorProps> = ({ observation, onSelectTier }) => {
   const [selectedTier, setSelectedTier] = useState<string>('Standard');
-  const tiers = computeFeeRecommendations(observation);
+  const tiers = observedFeeTiers(observation);
 
   const handleSelect = (tier: FeeTierRecommendation) => {
     setSelectedTier(tier.tier);
