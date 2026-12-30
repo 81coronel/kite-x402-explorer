@@ -19,6 +19,8 @@ const apiPolicy = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; 
 
 export const browserSecurityHeaders: RequestHandler = (_request, response, next) => {
   response.setHeader('Content-Security-Policy', documentPolicy);
+  // Browsers ignore HSTS over plain HTTP and honor it through an HTTPS reverse proxy.
+  response.setHeader('Strict-Transport-Security', 'max-age=31536000');
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('X-Frame-Options', 'DENY');
   response.setHeader('Referrer-Policy', 'no-referrer');
