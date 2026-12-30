@@ -66,6 +66,28 @@ describe('AgentReputationScorer', () => {
     }
   });
 
+  it('rejects histories whose settlements and failures do not account for every execution', () => {
+    for (const [totalExecutions, successfulSettlements, failedSettlements] of [
+      [2, 1, 0],
+      [5, 4, 0],
+      [10, 3, 2],
+    ]) {
+      expect(() => AgentReputationScorer.calculateReputation({
+        agentAddress: agent('6'), totalExecutions, successfulSettlements,
+        failedSettlements, disputeCount: 0, averageLatencyMs: 100,
+      })).toThrow(/settlement counts/i);
+    }
+  });
+
+  it('never reports a success rate above 100 percent', () => {
+    const report = AgentReputationScorer.calculateReputation({
+      agentAddress: agent('7'), totalExecutions: 20, successfulSettlements: 20,
+      failedSettlements: 0, disputeCount: 0, averageLatencyMs: 100,
+    });
+    expect(report.successRate).toBe(100);
+    expect(report.disputeRate).toBeLessThanOrEqual(100);
+  });
+
   it('reports an empty history with a score inside the STANDARD tier band', () => {
     const report = AgentReputationScorer.calculateReputation({
       agentAddress: agent('5'), totalExecutions: 0, successfulSettlements: 0,

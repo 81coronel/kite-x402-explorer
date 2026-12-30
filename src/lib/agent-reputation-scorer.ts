@@ -43,6 +43,14 @@ export class AgentReputationScorer {
       successfulSettlements + failedSettlements > totalExecutions || disputeCount > totalExecutions) {
       throw new Error('Invalid agent metrics');
     }
+    // Every execution is either settled or failed, so a snapshot whose counted
+    // outcomes fall short of totalExecutions cannot be turned into a true
+    // success rate (20 executions with 10 settled and 0 failed would report
+    // 50% instead of leaving 10 outcomes unaccounted for). Reject it rather
+    // than score a partial history as if it were complete.
+    if (successfulSettlements + failedSettlements !== totalExecutions) {
+      throw new Error('Settlement counts must sum to total executions');
+    }
 
     if (totalExecutions === 0) {
       return {
