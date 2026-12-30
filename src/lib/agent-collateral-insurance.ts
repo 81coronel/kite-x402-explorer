@@ -179,6 +179,16 @@ export function submitInsuranceClaim(
   // 身份验证和理赔记录均使用调用开始时的保单及证据。
   policy = { ...policy };
   params = { ...params };
+  if (typeof params.claimant !== 'string' || params.claimant.trim().length === 0) {
+    throw new Error('Claimant must be a non-empty address');
+  }
+  if (typeof params.evidenceHash !== 'string' || !/^0x[0-9a-fA-F]+$/.test(params.evidenceHash) ||
+      /^0x0+$/i.test(params.evidenceHash)) {
+    throw new Error('Claim evidence hash must be a non-zero hex string');
+  }
+  if (!Number.isInteger(params.failureStatusCode) || params.failureStatusCode < 400 || params.failureStatusCode > 599) {
+    throw new Error('Claim failure status code must be an HTTP error status from 400 to 599');
+  }
   if (policy.status !== 'active') {
     throw new Error(`Cannot submit claim on policy in status: ${policy.status}`);
   }
