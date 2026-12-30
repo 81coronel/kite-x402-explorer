@@ -19,12 +19,67 @@ function argumentShape(endpoint: ServiceEndpoint): { keys: string[]; inBody: boo
   return { keys: Object.keys(endpoint.example_request?.query ?? {}), inBody: false };
 }
 
+/** Function-calling tool names must match ^[a-zA-Z0-9_-]{1,64}$. */
+const TOOL_NAME_MAX = 64;
+
+/** Short stable hash, so names cut to TOOL_NAME_MAX stay distinct. */
+function shortHash(text: string): string {
+  let h = 0x811c9dc5;
+  for (const c of text) h = Math.imul(h ^ c.codePointAt(0)!, 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, '0');
+}
+
+/**
+ * One tool per endpoint, so the name carries the method and path: an agent
+ * given two endpoints of one service gets two distinct tools.
+ * e.g. open-meteo-weather + GET /v1/elevation -> open_meteo_weather_get_elevation
+ */
+function baseToolName(service: ServiceManifest, endpoint: ServiceEndpoint): string {
+  const path = endpoint.path.replace(/^\/v1\/?/, '');
+  const name = [service.name, endpoint.method, path]
+    .join('_')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return name.length <= TOOL_NAME_MAX ? name : `${name.slice(0, TOOL_NAME_MAX - 9).replace(/_+$/, '')}_${shortHash(name)}`;
+}
+
+/** The exported constant for a tool: open_meteo_weather_get_elevation -> kiteOpenMeteoWeatherGetElevationTool. */
+function agentToolExportName(toolName: string): string {
+  return `kite${toolName.split('_').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join('')}Tool`;
+}
+
+/** Reserve ordinary exports first: even distinct names like user1 and user_1 export as User1. */
+export function agentToolName(service: ServiceManifest, endpoint: ServiceEndpoint): string {
+  const base = baseToolName(service, endpoint);
+  const target = agentToolExportName(base);
+  const used = new Set<string>();
+  const routes = new Set<string>();
+  const route = `${endpoint.method} ${endpoint.path}`;
+  for (const other of service.endpoints) {
+    const identifier = agentToolExportName(baseToolName(service, other));
+    used.add(identifier);
+    if (identifier === target) routes.add(`${other.method} ${other.path}`);
+  }
+  routes.delete(route);
+  if (!routes.size) return base;
+
+  // A normalized name can also be an existing endpoint's natural name.
+  const prefix = base.slice(0, TOOL_NAME_MAX - 9).replace(/_+$/, '');
+  let name = `${prefix}_${shortHash(route)}`;
+  for (let i = 1; used.has(agentToolExportName(name)); i++) {
+    name = `${prefix}_${shortHash(route + ':' + i)}`;
+  }
+  return name;
+}
+
 /**
  * A self-contained agent tool definition. execute() calls the endpoint and,
  * on HTTP 402, returns the decoded PAYMENT-REQUIRED terms. Like the other
  * generated snippets it never signs or pays.
  */
 export function buildAgentToolSnippet(service: ServiceManifest, endpoint: ServiceEndpoint): string {
+  const toolName = agentToolName(service, endpoint);
   const { fullUrl, tokenSymbol } = snippetContext(service, endpoint);
   const { keys, inBody } = argumentShape(endpoint);
   const method = endpoint.method.toUpperCase();
@@ -47,12 +102,12 @@ export function buildAgentToolSnippet(service: ServiceManifest, endpoint: Servic
 // approve them in your own wallet code, then retry with a PAYMENT-SIGNATURE header.
 function decodePaymentRequired(header: string): unknown {
   const bytes = Uint8Array.from(atob(header.trim()), (c) => c.charCodeAt(0));
-  return JSON.parse(new TextDecoder().decode(bytes));
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
 }
 
-export const kite${service.name.replace(/[^a-zA-Z0-9]/g, '')}Tool = {
-  name: ${JSON.stringify(service.name.replace(/-/g, '_'))},
-  description: ${JSON.stringify(`${service.description} Listed price: $${endpoint.price_usd} (${tokenSymbol}).`)},
+export const ${agentToolExportName(toolName)} = {
+  name: ${JSON.stringify(toolName)},
+  description: ${JSON.stringify(`${endpoint.summary} (${method} ${endpoint.path} on ${service.display_name}: ${service.description}) Listed price: $${endpoint.price_usd} (${tokenSymbol}).`)},
   parameters: {
     type: "object",
     properties: ${properties},

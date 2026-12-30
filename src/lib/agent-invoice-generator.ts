@@ -130,6 +130,11 @@ export class AgentInvoiceGenerator {
     txHash: string,
     verifyPayment?: (invoice: Readonly<MicroInvoice>, txHash: string) => boolean
   ): MicroInvoice {
+    if (typeof txHash !== 'string' || txHash.trim().length === 0) {
+      throw new Error('Settlement transaction already used or missing');
+    }
+    // 同一笔交易哈希的大小写和首尾空白不应被当作不同的付款再次结算。
+    txHash = txHash.trim();
     const invoice = this.invoices.get(invoiceId);
     if (!invoice) {
       throw new Error(`Invoice ${invoiceId} not found`);
@@ -149,8 +154,11 @@ export class AgentInvoiceGenerator {
     if (this.calculateChecksum(invoice) !== invoice.invoiceChecksum) {
       throw new Error('Invoice checksum mismatch');
     }
+    if (typeof txHash !== 'string' || txHash.trim().length === 0) {
+      throw new Error('Settlement transaction already used or missing');
+    }
     const txKey = `${invoice.network.toLowerCase()}:${txHash.toLowerCase()}`;
-    if (!txHash || this.settledTxHashes.has(txKey)) {
+    if (this.settledTxHashes.has(txKey)) {
       throw new Error('Settlement transaction already used or missing');
     }
     if (this.verifyingTxHashes.has(txKey)) {
@@ -159,7 +167,9 @@ export class AgentInvoiceGenerator {
     this.settlingInvoices.add(invoiceId);
     this.verifyingTxHashes.add(txKey);
     try {
-      if (!verifyPayment || !verifyPayment(this.copyInvoice(invoice), txHash)) {
+      // 付款验证必须同步明确返回 true；Promise 等真值不能提前完成结算。
+      const verified = verifyPayment?.(this.copyInvoice(invoice), txHash);
+      if (verified !== true) {
         throw new Error('Settlement payment verification failed');
       }
       invoice.status = 'SETTLED';

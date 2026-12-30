@@ -61,11 +61,19 @@ probing. This list is separate from the general relay allowlist.
    - Auto-refresh controls (Off / 15s / 30s / 60s) and global telemetry status bar.
 
 4. **Local Proof Logs & Receipt Export**:
-   - Local `localStorage` history of observed challenges and simulated authorization attempts.
+   - The browser keeps up to 100 receipts with payment metadata, status, nonce and validity times. Saving or importing a receipt discards signed authorizations, signature components, raw challenges and response bodies.
+   - Proof details, clipboard copies and JSON or CSV exports omit the signed header and signature components. The demo sends the header only to its local mock route. Browser network tools can still show the request.
+   - Search proof logs by service, endpoint, transaction hash, payer or payee address, or full receipt ID. Address fragments are supported. Search ignores letter case and surrounding whitespace.
+   - Filter receipts by local calendar date. Today, Last 7 days and Last 30 days include today. Custom ranges include both dates and allow either boundary to be left blank. Choose All dates to clear the date filter.
+   - Choose **Reset proof filters** to clear search, status and date settings together and return focus to search. Stored receipts stay unchanged.
+   - Use **Export Filtered** to download the receipts matching the current date range, search and status as one JSON report. **Export All** always includes the entire local history.
+   - **Export CSV** downloads all matching receipts in list order, or the full history when no filters are active. Import the UTF-8 CSV with `amountRaw` and `id` as text in Excel to preserve long numbers and leading zeros. Use JSON for re-import.
+   - Opening the app cleans older proof logs in place. If the browser blocks the write, the app still reads only redacted records and retries on the next read. Previously downloaded files are unchanged.
    - `x402-receipt-v1.json` export marks local demonstrations as `simulated`; it is not proof of settlement.
    - Deleting one receipt or clearing history updates subscribers only after browser storage accepts the change. If storage refuses the operation, existing records remain visible and can be retried; the existing console diagnostic is retained. This removes local history only, not exported copies or on-chain activity.
 
 5. **Manifest Visual Builder & Schema Linter**:
+   - Choosing a preset asks for confirmation before replacing edits, including unfinished example JSON. Cancel keeps the current form intact. Reloading the page still resets the draft.
    - **Fresh endpoint defaults**: Add Endpoint skips paths already used by current endpoints, including after deletions or manual renaming. Existing routes, methods and other fields are left unchanged; caller-authored duplicate routes still require their own correction.
    - Form-based `service.yaml` generator with real-time Ajv validation against `service.schema.json`.
    - Preset templates for AI reasoning agents, DeFi oracles, and web crawlers.
@@ -161,29 +169,51 @@ Access the application at [http://localhost:3001](http://localhost:3001).
 
 The runtime installs only production dependencies and starts the locally installed
 TypeScript loader directly, so startup does not need access to the npm registry.
-After starting the container, run `npm run test:production` to verify the health
+After starting the Demo container, run `npm run test:production` to verify the health
 endpoint, service registry, manifest validation, mock x402 challenge, and built SPA
 assets. Set `SMOKE_BASE_URL` if the server uses a different address or port.
 
 Run `npm run report:bundle` after a build to measure JavaScript and CSS asset
-sizes. The gzip totals sum the compressed size of each file.
+sizes. CI checks the production image and fails above 250 KiB of JavaScript
+or 3 KiB of CSS, summing each file's gzip size under `dist/assets`. The initial
+build measured 232,411 and 2,304 gzip bytes respectively.
 
-CI runs the smoke checks and reports the packaged bundle sizes inside the
-production Docker container with networking disabled. To reproduce that check
-after building the image, run:
+After building and installing Playwright Chromium, run
+`npm run test:e2e -- performance.spec.ts` to reproduce the CI cold-load check.
+It uses three fresh browser contexts against the local Demo server, blocking
+external resources and probes. Median first contentful paint must be at most
+1,000 ms and the first visible Details & Spec button must appear within
+1,500 ms (median from navigation start). These limits allow for runner variance.
+Review changes to the limits alongside measured results in
+`scripts/report-bundle-size.mjs` and `tests/e2e/performance.spec.ts`.
+
+CI runs the Demo and Official checks in separate containers with networking
+disabled. Both use the same production image. Reproduce the checks from the
+repository root after building the image.
 
 ```bash
 docker run --rm --detach --network none --name kite-packaging-check kite-x402-explorer
 docker exec -i kite-packaging-check node --input-type=module < scripts/smoke-production.mjs
 docker exec -i kite-packaging-check node --input-type=module < scripts/report-bundle-size.mjs
 docker stop kite-packaging-check
+docker run --rm --network none -i kite-x402-explorer node --import tsx --input-type=module < scripts/smoke-official.mjs
 ```
+
+The Official check starts the packaged server with a synthetic pinned commit.
+A local fixture supplies the Git tree and manifest, and a controlled clock
+advances through the five-minute cache lifetime and 30-second retry delay.
+The check covers an empty cold start, retention of the last good snapshot
+when a refresh fails, and recovery of readiness after a successful retry.
+It also verifies that live probes and the Demo payment simulator stay disabled.
 
 Directory health refreshes share a page-scoped request order: only the latest
 request for each service can update the displayed observation and session cache.
 A late batch retains newer individual rechecks, and an older batch cannot clear
 a newer batch's loading state. Replaced targets and disposed pages ignore late
-results; requests retain the existing probe timeout and evidence checks.
+results. Once a probe leaves the queue, the browser allows 4.5 seconds for
+Demo. Official probes allow 16.5 seconds to cover a 12-second directory refresh,
+parallel 3-second endpoint checks and 1.5 seconds for transport. Switching to
+Official clears Demo selections even if the first Official snapshot fails to load.
 
 ---
 
@@ -299,6 +329,14 @@ Each browser page runs at most four health probe requests at once across batch
 and individual checks. The server runs up to four probes per process. A probe
 holds its slot until both upstream requests finish, and excess requests receive
 HTTP 503 with reason `probe_busy`.
+
+**Service error** means the registered endpoint returned a non-2xx response.
+**Probe unavailable** means the check could not establish the endpoint's status,
+for example when the probe API is busy. The details show the reason and check time.
+Observations become **Stale** after two minutes, even with auto-refresh off, or
+while the directory snapshot is stale. The average and fastest-first ranking use
+only positive round-trip times for current, successful responses, including
+degraded ones. Re-probe a service to update its observation.
 
 The service detail panel shows network and facilitator evidence independently.
 Missing or unprobed observations and false checks show `Not verified`.

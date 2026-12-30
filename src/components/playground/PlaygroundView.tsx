@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import type { ServiceManifest, ServiceEndpoint } from '../../types/service.js';
-import { decodePaymentRequiredHeader } from '../../lib/x402-decoder.js';
-import type { X402ChallengePayload } from '../../types/x402.js';
+import { analyze402Challenge, analyzeChallengePayload } from '../../lib/challenge-parser.js';
+import { bindDemoOffer, checkDemoOffer, type DemoOffer } from '../../lib/demo-signing.js';
 import { WalletConnector, type WalletSigner } from './WalletConnector.js';
 import { ProtocolVisualizer } from './ProtocolVisualizer.js';
+import { unsignedAuthorization } from '../../lib/proof-privacy.js';
 import { createSignedEIP3009Payload } from '../../lib/eip3009.js';
 import { buildDemoChallenge } from '../../lib/demo-challenge.js';
 import { CheckCircle2, RefreshCw, AlertTriangle, ShieldCheck, History, ShieldAlert } from 'lucide-react';
@@ -29,6 +30,18 @@ function targetKey(service: ServiceManifest | null, endpoint: ServiceEndpoint | 
     endpoint?.method, endpoint?.path, endpoint?.price_usd]);
 }
 
+/**
+ * A saved proof must use the payer that signed its authorization, even if the
+ * wallet or sandbox key was changed after signing and before settlement.
+ */
+export function proofPayerAddress(
+  auth: { from?: unknown } | null | undefined,
+  activeSignerAddress?: string,
+): string {
+  if (typeof auth?.from === 'string' && auth.from !== '') return auth.from;
+  return activeSignerAddress || '0x0000000000000000000000000000000000000000';
+}
+
 export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
   services,
   selectedService: initialService,
@@ -48,6 +61,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
     return () => mounted.current && generation.current === current;
   };
 
+  const selectorId = React.useId();
   const tracker = React.useMemo(() => new ProtocolPerformanceTracker(), []);
   const [latencyTimers, setLatencyTimers] = useState<{
     probeMs?: number;
@@ -58,14 +72,17 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [loading, setLoading] = useState(false);
-  const [challengePayload, setChallengePayload] = useState<X402ChallengePayload | null>(null);
-  const [raw402Header, setRaw402Header] = useState<string>('');
-  const [simulatedSignature, setSimulatedSignature] = useState<string>('');
+  const [offer, setOffer] = useState<DemoOffer | null>(null);
+  const challengePayload = offer ? { x402Version: 2, accepts: [offer.accept] } : null;
+  // Keep signing material out of the inspector, visualizer and proof records.
+  const signedRequest = useRef<Awaited<ReturnType<typeof createSignedEIP3009Payload>>>();
+  const [auth, setAuth] = useState<ReturnType<typeof unsignedAuthorization>>();
   const [responseStatus, setResponseStatus] = useState<number | null>(null);
+  const [proofSaveFailed, setProofSaveFailed] = useState(false);
   const [responseBody, setResponseBody] = useState<string>('');
   const [errorMode, setErrorMode] = useState<'none' | 'upstream-502' | 'expired-sig'>('none');
   const [auditVerdict, setAuditVerdict] = useState<SecurityAuditVerdict | null>(null);
-  const [challengeSource, setChallengeSource] = useState<'server' | 'fallback' | null>(null);
+  const [challengeError, setChallengeError] = useState<string | null>(null);
 
   const handleServiceChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const found = services.find((s) => s.name === e.target.value);
@@ -91,13 +108,14 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
     setStep(1);
     setLoading(false);
     setLatencyTimers({});
-    setChallengePayload(null);
-    setRaw402Header('');
-    setSimulatedSignature('');
+    setOffer(null);
+    signedRequest.current = undefined;
+    setAuth(undefined);
     setResponseStatus(null);
+    setProofSaveFailed(false);
     setResponseBody('');
     setAuditVerdict(null);
-    setChallengeSource(null);
+    setChallengeError(null);
   }, []);
 
   const selectedTarget = targetKey(initialService, initialEndpoint);
@@ -122,62 +140,60 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
     }
   }, [initialService, initialEndpoint, selectedTarget, resetPlayground]);
 
+  const rejectOffer = (reason: string) => {
+    resetPlayground();
+    setChallengeError(reason);
+  };
+
   // Step 1: Initial Request returning 402
   const handleTriggerInitialRequest = async () => {
     const isCurrent = beginOperation();
     setLoading(true);
+    setChallengeError(null);
+    setResponseStatus(null);
+    setResponseBody('');
     const t0 = performance.now();
     try {
       const mockUrl = `/api/mock-x402/${currentService.name}${currentEndpoint.path}`;
+      // Only a failed connection may use the offline demo. Never replace a rejected offer.
       const res = await fetch(mockUrl, {
         method: currentEndpoint.method,
+        redirect: 'manual',
         headers: { Accept: 'application/json' },
-      });
+      }).catch(() => null);
       if (!isCurrent()) return;
 
-      const header402 = res.headers.get('payment-required') || res.headers.get('PAYMENT-REQUIRED');
-      if (header402) {
-        setChallengeSource('server');
-        setRaw402Header(header402);
-        const decoded = decodePaymentRequiredHeader(header402);
-        setChallengePayload(decoded);
-        if (decoded?.accepts && decoded.accepts[0]) {
-          const verdict = auditX402ChallengeTarget(decoded.accepts[0]);
-          setAuditVerdict(verdict);
-        }
-        setResponseStatus(res.status);
-        const body = await res.json().catch(() => ({}));
-        if (isCurrent()) setResponseBody(JSON.stringify(body, null, 2));
-      } else {
-        throw new Error('No payment-required header received');
+      if (res && res.status !== 402) {
+        setChallengeError(`Expected HTTP 402 but received HTTP ${res.status}.`);
+        return;
       }
-    } catch {
-      if (!isCurrent()) return;
-      // Offline fallback: generate conforming 402 challenge
-      setChallengeSource('fallback');
-      // Same endpoint-priced challenge the server simulator issues.
-      const fallbackChallenge: X402ChallengePayload = buildDemoChallenge(currentService, currentEndpoint);
-      const base64Header = btoa(JSON.stringify(fallbackChallenge));
-      setRaw402Header(base64Header);
-      setChallengePayload(fallbackChallenge);
-      const verdict = auditX402ChallengeTarget(fallbackChallenge.accepts[0]);
-      setAuditVerdict(verdict);
       setResponseStatus(402);
-      setResponseBody(
-        JSON.stringify(
-          {
-            error: 'Payment Required',
-            message: `This offline demo requests a simulated authorization of $${currentEndpoint.price_usd}. No on-chain settlement occurs.`,
-          },
-          null,
-          2
-        )
-      );
+      const report = res
+        ? analyze402Challenge(res.headers.get('payment-required') ?? '')
+        : analyzeChallengePayload(buildDemoChallenge(currentService, currentEndpoint));
+      if (!report?.valid) {
+        setChallengeError(report?.error ?? 'Missing or malformed PAYMENT-REQUIRED header.');
+        return;
+      }
+
+      const pending = bindDemoOffer(report.selectedAccept, res ? 'server' : 'fallback', currentService, currentEndpoint);
+      const body = res ? await res.json().catch(() => ({})) : {
+        error: 'Payment Required',
+        message: `This offline demo requests a simulated authorization of $${currentEndpoint.price_usd}. No on-chain settlement occurs.`,
+      };
+      if (!isCurrent()) return;
+      const terms = checkDemoOffer(pending, currentService, currentEndpoint);
+      if ('error' in terms) return rejectOffer(terms.error);
+      setAuditVerdict(auditX402ChallengeTarget(report.selectedAccept));
+      setResponseBody(JSON.stringify(body, null, 2));
+      setOffer(pending);
+      setStep(2);
+    } catch {
+      if (isCurrent()) setChallengeError('Could not validate the demo challenge.');
     } finally {
       if (isCurrent()) {
         const probeElapsed = Math.round(performance.now() - t0);
         setLatencyTimers((prev) => ({ ...prev, probeMs: probeElapsed }));
-        setStep(2);
         setLoading(false);
       }
     }
@@ -185,7 +201,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
 
   // Step 2: Sign the mock authorization with an isolated sandbox key.
   const handleSignAuthorization = async () => {
-    if (!activeSigner || !challengePayload || !challengePayload.accepts[0]) {
+    if (!activeSigner || !offer) {
       alert('Wallet signer not initialized');
       return;
     }
@@ -194,16 +210,18 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
     setLoading(true);
     const t0 = performance.now();
     try {
-      const accept = challengePayload.accepts[0];
-      if (!challengeSource) throw new Error('Payment challenge source is unknown');
+      const { accept } = offer;
+      const terms = checkDemoOffer(offer, currentService, currentEndpoint);
+      if ('error' in terms) return rejectOffer(terms.error);
       const verdict = assertSafeSigningTarget(
-        accept, currentService.pay_to, currentService.network, activeSigner.type, challengeSource
+        accept, currentService.pay_to, currentService.network, activeSigner.type, offer.source
       );
       setAuditVerdict(verdict);
       const result = await createSignedEIP3009Payload({
         fromAddress: activeSigner.address,
         payToAddress: accept.payTo,
         amountUnits: accept.amount,
+        validBefore: terms.validBefore,
         network: currentService.network,
         assetAddress: accept.asset,
         tokenName: accept.extra?.name,
@@ -212,11 +230,15 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
       });
       if (!isCurrent()) return;
 
-      setSimulatedSignature(result.base64Header);
+      signedRequest.current = result;
+      const { authorization } = result.payload;
+      setAuth(unsignedAuthorization({ ...authorization, value: String(authorization.value) }));
       setStep(3);
-    } catch (err) {
-      console.error('Signing failed:', err);
-      if (isCurrent()) alert('Signing failed or rejected: ' + String(err));
+    } catch {
+      if (isCurrent()) {
+        const terms = checkDemoOffer(offer, currentService, currentEndpoint);
+        rejectOffer('error' in terms ? terms.error : 'Demo signing failed. Request a fresh challenge.');
+      }
     } finally {
       if (isCurrent()) {
         const signElapsed = Math.round(performance.now() - t0);
@@ -226,23 +248,21 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
     }
   };
 
-  const extractAuthFromSig = () => {
-    if (!simulatedSignature) return undefined;
-    try {
-      const parsed = JSON.parse(atob(simulatedSignature));
-      return parsed.authorization;
-    } catch {
-      return undefined;
-    }
-  };
-
   // Step 3: Settle with PAYMENT-SIGNATURE and retrieve 200 OK (with failure protection handling)
   const handleSendPaidRequest = async () => {
-    if (!simulatedSignature) return;
+    const signed = signedRequest.current;
+    if (!signed || !auth || !offer) return;
+    const terms = checkDemoOffer(offer, currentService, currentEndpoint);
+    if ('error' in terms) return rejectOffer(terms.error);
     const isCurrent = beginOperation();
     setLoading(true);
     const t0 = performance.now();
-    const auth = extractAuthFromSig();
+
+    // Keep logging completed requests, but never show a late warning on a new flow.
+    const recordProof = (proof: Parameters<typeof saveProof>[0]) => {
+      const saved = saveProof(proof);
+      if (isCurrent()) setProofSaveFailed(saved === null);
+    };
 
     // 1. Simulate Edge Case: Upstream 502 Failure
     if (errorMode === 'upstream-502') {
@@ -262,7 +282,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
           setResponseBody(JSON.stringify(errorDetail, null, 2));
         }
 
-        saveProof({
+        recordProof({
           serviceName: currentService.name,
           serviceDisplayName: currentService.display_name,
           endpointPath: currentEndpoint.path,
@@ -276,14 +296,12 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
               : '0x7aB6f3ed87C42eF0aDb67Ed95090f8bF5240149e'),
           amountFormatted: `${currentEndpoint.price_usd} USD`,
           amountRaw: challengePayload?.accepts[0]?.amount || '1000000000000000',
-          payerAddress: activeSigner?.address || auth?.from || '0x0000000000000000000000000000000000000000',
+          payerAddress: proofPayerAddress(auth, activeSigner?.address),
           payToAddress: currentService.pay_to,
           source: 'simulation',
           status: 'aborted_502',
-          signedAuthorizationPayload: simulatedSignature,
           eip3009Details: auth,
           responseStatus: 502,
-          responseBodySnippet: JSON.stringify(errorDetail),
         });
 
         if (isCurrent()) setLoading(false);
@@ -309,7 +327,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
           setResponseBody(JSON.stringify(expiredDetail, null, 2));
         }
 
-        saveProof({
+        recordProof({
           serviceName: currentService.name,
           serviceDisplayName: currentService.display_name,
           endpointPath: currentEndpoint.path,
@@ -323,14 +341,12 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
               : '0x7aB6f3ed87C42eF0aDb67Ed95090f8bF5240149e'),
           amountFormatted: `${currentEndpoint.price_usd} USD`,
           amountRaw: challengePayload?.accepts[0]?.amount || '1000000000000000',
-          payerAddress: activeSigner?.address || auth?.from || '0x0000000000000000000000000000000000000000',
+          payerAddress: proofPayerAddress(auth, activeSigner?.address),
           payToAddress: currentService.pay_to,
           source: 'simulation',
           status: 'expired_sig',
-          signedAuthorizationPayload: simulatedSignature,
           eip3009Details: auth,
           responseStatus: 400,
-          responseBodySnippet: JSON.stringify(expiredDetail),
         });
 
         if (isCurrent()) setLoading(false);
@@ -343,19 +359,28 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
       const mockUrl = `/api/mock-x402/${currentService.name}${currentEndpoint.path}`;
       const res = await fetch(mockUrl, {
         method: currentEndpoint.method,
+        redirect: 'manual',
         headers: {
           Accept: 'application/json',
-          'PAYMENT-SIGNATURE': simulatedSignature,
+          'PAYMENT-SIGNATURE': signed.base64Header,
         },
       });
+      if (res.type === 'opaqueredirect') {
+        if (isCurrent()) rejectOffer('The demo endpoint redirected. Request a fresh challenge.');
+        return;
+      }
 
       const body = await res.json().catch(() => ({}));
 
       if (isCurrent()) {
         setResponseStatus(res.status);
-        setResponseBody(JSON.stringify(body, null, 2));
+        // A mock or misconfigured endpoint can echo the header even inside a message.
+        const output = JSON.stringify(body, null, 2);
+        const { r, s } = signed.payload.authorization;
+        const echoesSignature = [signed.base64Header, r, s].some(secret => output.includes(secret));
+        setResponseBody(echoesSignature ? 'Response hidden because it contains signing data.' : output);
       }
-      saveProof({
+      recordProof({
         serviceName: currentService.name,
         serviceDisplayName: currentService.display_name,
         endpointPath: currentEndpoint.path,
@@ -369,14 +394,12 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
             : '0x7aB6f3ed87C42eF0aDb67Ed95090f8bF5240149e'),
         amountFormatted: `${currentEndpoint.price_usd} USD`,
         amountRaw: challengePayload?.accepts[0]?.amount || '1000000000000000',
-        payerAddress: activeSigner?.address || auth?.from || '0x0000000000000000000000000000000000000000',
+        payerAddress: proofPayerAddress(auth, activeSigner?.address),
         payToAddress: currentService.pay_to,
         source: 'simulation',
         status: res.ok ? 'simulated' : 'failed',
-        signedAuthorizationPayload: simulatedSignature,
         eip3009Details: auth,
         responseStatus: res.status,
-        responseBodySnippet: JSON.stringify(body),
       });
     } catch {
       // Fallback response simulation
@@ -395,7 +418,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
         setResponseBody(JSON.stringify(fallbackData, null, 2));
       }
 
-      saveProof({
+      recordProof({
         serviceName: currentService.name,
         serviceDisplayName: currentService.display_name,
         endpointPath: currentEndpoint.path,
@@ -409,14 +432,12 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
             : '0x7aB6f3ed87C42eF0aDb67Ed95090f8bF5240149e'),
         amountFormatted: `${currentEndpoint.price_usd} USD`,
         amountRaw: challengePayload?.accepts[0]?.amount || '1000000000000000',
-        payerAddress: activeSigner?.address || auth?.from || '0x0000000000000000000000000000000000000000',
+        payerAddress: proofPayerAddress(auth, activeSigner?.address),
         payToAddress: currentService.pay_to,
         source: 'simulation',
         status: 'simulated',
-        signedAuthorizationPayload: simulatedSignature,
         eip3009Details: auth,
         responseStatus: 200,
-        responseBodySnippet: JSON.stringify(fallbackData),
       });
     } finally {
       const settleElapsed = Math.round(performance.now() - t0);
@@ -444,7 +465,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
   };
 
   return (
-    <div style={{ maxWidth: '1080px', margin: '0 auto' }}>
+    <div style={{ maxWidth: '1080px', margin: '0 auto', overflowWrap: 'anywhere' }}>
       <div style={{ marginBottom: '2rem', display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem' }}>
         <div>
           <h2 style={{ fontFamily: 'var(--font-display)', fontSize: '2rem', fontWeight: 800, marginBottom: '0.5rem' }}>
@@ -468,20 +489,19 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
 
       {/* Target Selector & Error Simulation Bar */}
       <div
-        className="glass-card"
+        className="glass-card playground-targets"
         style={{
           display: 'grid',
-          gridTemplateColumns: '1.2fr 1fr 1fr auto',
           gap: '1rem',
           alignItems: 'center',
           marginBottom: '1.5rem',
         }}
       >
         <div>
-          <label style={{ display: 'block', fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '0.35rem' }}>
+          <label htmlFor={`${selectorId}-service`} style={{ display: 'block', fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '0.35rem' }}>
             SELECT SERVICE
           </label>
-          <select
+          <select id={`${selectorId}-service`}
             value={currentService.name}
             onChange={handleServiceChange}
             style={{
@@ -503,10 +523,10 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
         </div>
 
         <div>
-          <label style={{ display: 'block', fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '0.35rem' }}>
+          <label htmlFor={`${selectorId}-endpoint`} style={{ display: 'block', fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '0.35rem' }}>
             SELECT ENDPOINT
           </label>
-          <select
+          <select id={`${selectorId}-endpoint`}
             value={endpointKey(currentEndpoint)}
             onChange={handleEndpointChange}
             style={{
@@ -528,10 +548,10 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
         </div>
 
         <div>
-          <label style={{ display: 'block', fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '0.35rem' }}>
+          <label htmlFor={`${selectorId}-simulation`} style={{ display: 'block', fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: '0.35rem' }}>
             SIMULATE EDGE CASES
           </label>
-          <select
+          <select id={`${selectorId}-simulation`}
             value={errorMode}
             onChange={(e) => setErrorMode(e.target.value as typeof errorMode)}
             style={{
@@ -588,7 +608,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
       />
 
       {/* 3-Step Interactive Process */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem', marginBottom: '2rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 16rem), 1fr))', gap: '1rem', marginBottom: '2rem' }}>
         {/* Step 1 Card */}
         <div
           style={{
@@ -615,6 +635,11 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
           >
             {loading && step === 1 ? 'Calling...' : '1. Send Call (No Auth)'}
           </button>
+          {challengeError && (
+            <p role="alert" style={{ color: 'var(--accent-rose)', fontSize: '0.85rem' }}>
+              Challenge rejected. {challengeError}
+            </p>
+          )}
         </div>
 
         {/* Step 2 Card */}
@@ -638,7 +663,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
           <button
             className="btn btn-secondary"
             onClick={handleSignAuthorization}
-            disabled={step !== 2 || loading || !activeSigner}
+            disabled={step !== 2 || loading || !activeSigner || !challengePayload}
             style={{
               width: '100%',
               fontSize: '0.82rem',
@@ -710,6 +735,17 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
 
         </div>
 
+        {proofSaveFailed && (
+          <div role="alert" style={{
+            color: 'var(--accent-amber)', background: 'rgba(245, 158, 11, 0.08)',
+            border: '1px solid rgba(245, 158, 11, 0.25)', borderRadius: 'var(--radius-md)',
+            padding: '0.75rem 1rem', marginBottom: '1rem', fontSize: '0.85rem',
+          }}>
+            <strong>Proof not saved.</strong> This response is still visible here, but the browser could not
+            save it to Proof Logs. Check site storage permissions and available space.
+          </div>
+        )}
+
         {/* Breakdown of 402 Challenge if available */}
         {challengePayload && (
           <div
@@ -724,7 +760,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
             <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--accent-cyan)', marginBottom: '0.4rem' }}>
               PARSED 402 PAYMENT-REQUIRED HEADER
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.75rem', fontSize: '0.8rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 12rem), 1fr))', gap: '0.75rem', fontSize: '0.8rem' }}>
               <div>
                 <span style={{ color: 'var(--text-muted)', display: 'block' }}>Network</span>
                 <code>{challengePayload.accepts[0].network}</code>
@@ -803,25 +839,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
           </div>
         )}
 
-        {/* Raw Headers Inspector */}
-        {(raw402Header || simulatedSignature) && (
-          <div style={{ marginBottom: '1rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-            {raw402Header && (
-              <div style={{ fontSize: '0.75rem', background: 'rgba(0,0,0,0.3)', padding: '0.5rem 0.75rem', borderRadius: '4px', border: '1px solid var(--border-glass)' }}>
-                <span style={{ color: 'var(--accent-cyan)', fontWeight: 600, marginRight: '8px' }}>PAYMENT-REQUIRED (Base64):</span>
-                <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', wordBreak: 'break-all' }}>{raw402Header}</span>
-              </div>
-            )}
-            {simulatedSignature && (
-              <div style={{ fontSize: '0.75rem', background: 'rgba(0,0,0,0.3)', padding: '0.5rem 0.75rem', borderRadius: '4px', border: '1px solid var(--border-glass)' }}>
-                <span style={{ color: '#c084fc', fontWeight: 600, marginRight: '8px' }}>PAYMENT-SIGNATURE (Base64):</span>
-                <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', wordBreak: 'break-all' }}>{simulatedSignature}</span>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Raw Response Viewer */}
+        {/* Response preview */}
         <pre className="code-block" style={{ maxHeight: '320px', overflowY: 'auto' }}>
           {responseBody || '// Console output will appear here after triggering step 1...'}
         </pre>
@@ -831,7 +849,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
       <ProtocolVisualizer
         step={step}
         challengePayload={challengePayload}
-        rawSignaturePayload={simulatedSignature}
+        authorization={auth}
         responseStatus={responseStatus}
         txHash=""
         network={currentService.network}

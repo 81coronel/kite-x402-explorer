@@ -210,6 +210,9 @@ func main() {
 
 	if resp.StatusCode == http.StatusPaymentRequired {
 		rawChallenge := resp.Header.Get("PAYMENT-REQUIRED")
+		if rawChallenge == "" {
+			panic("402 response without a PAYMENT-REQUIRED header")
+		}
 		decoded, err := base64.StdEncoding.DecodeString(rawChallenge)
 		if err != nil {
 			panic(err)
@@ -223,6 +226,9 @@ export function buildRustSnippet(service: ServiceManifest, endpoint: ServiceEndp
   const { fullUrl, queryParams, chainId } = snippetContext(service, endpoint);
   const { headers, body } = exampleRequest(endpoint);
   const requestLines = [
+    ...(headers.some(([name]) => name.toLowerCase() === 'accept')
+      ? []
+      : ['\n        .header(reqwest::header::ACCEPT, "application/json")']),
     ...headers.map(([k, v]) => `\n        .header(${rustString(k)}, ${rustString(v)})`),
     ...(body !== undefined ? [`\n        .body(${rustString(body)})`] : []),
   ].join('');
@@ -236,20 +242,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
-    let target = ${JSON.stringify(fullUrl + queryParams)};
+    let target = ${rustString(fullUrl + queryParams)};
 
     // 1. Probe endpoint to discover 402 Payment Required
     let res = client
-        .${endpoint.method.toLowerCase()}(target)
-        .header(reqwest::header::ACCEPT, "application/json")${requestLines}
+        .${endpoint.method.toLowerCase()}(target)${requestLines}
         .send()
         .await?;
 
     if res.status() == reqwest::StatusCode::PAYMENT_REQUIRED {
-        if let Some(challenge_header) = res.headers().get("PAYMENT-REQUIRED") {
-            let decoded = BASE64.decode(challenge_header.as_bytes())?;
-            println!("Challenge parsed: {}", String::from_utf8_lossy(&decoded));
-        }
+        let challenge_header = res.headers().get("PAYMENT-REQUIRED")
+            .filter(|value| !value.is_empty())
+            .ok_or("402 response without a PAYMENT-REQUIRED header")?;
+        let decoded = BASE64.decode(challenge_header.as_bytes())?;
+        println!("Challenge parsed: {}", String::from_utf8_lossy(&decoded));
     }
 
     Ok(())

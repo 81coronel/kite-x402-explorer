@@ -55,6 +55,15 @@ export interface PaymasterMetrics {
   activeSponsors: number;
 }
 
+const EVM_ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/;
+const ZERO_ADDRESS_PATTERN = /^0x0{40}$/i;
+
+function isValidAddress(value: unknown): value is string {
+  return typeof value === 'string' &&
+    EVM_ADDRESS_PATTERN.test(value) &&
+    !ZERO_ADDRESS_PATTERN.test(value);
+}
+
 /**
  * Creates a new Paymaster sponsorship pool with the given initial deposit and policy.
  */
@@ -66,20 +75,32 @@ export function createPaymasterPool(params: {
 }, verifyFunding?: (params: { poolId: string; sponsor: string; initialDepositWei: bigint }) => boolean): SponsorshipPool {
   // 安装条款与验证使用同一快照，嵌套策略数组也不能被回调改写。
   params = structuredClone(params);
+  const policyError = paymasterPolicyError(params.policy);
+  if (policyError) throw new Error(policyError);
   if (!params.poolId || params.poolId.trim() === '') {
     throw new Error('poolId must not be empty');
   }
-  if (!params.sponsor.startsWith('0x') || params.sponsor.length !== 42) {
-    throw new Error('sponsor must be a valid 20-byte hex address');
+  if (!isValidAddress(params.sponsor)) {
+    throw new Error('sponsor must be a valid non-zero 20-byte hex address');
   }
   if (params.initialDepositWei <= 0n) {
     throw new Error('initialDepositWei must be strictly positive');
   }
-  if (!verifyFunding?.(structuredClone(params))) {
+  if (verifyFunding?.(structuredClone(params)) !== true) {
     throw new Error('Verified sponsor funding required');
   }
   if (params.policy.maxGasLimitPerTx <= 0n) {
     throw new Error('maxGasLimitPerTx must be positive');
+  }
+  if (!params.policy || typeof params.policy !== 'object' || !Array.isArray(params.policy.allowedTokens) ||
+      params.policy.allowedTokens.some((token) => !isValidAddress(token))) {
+    throw new Error('allowedTokens must contain valid non-zero addresses');
+  }
+  for (const [label, agents] of [['whitelistedAgents', params.policy.whitelistedAgents],
+    ['blacklistedAgents', params.policy.blacklistedAgents]] as const) {
+    if (agents !== undefined && (!Array.isArray(agents) || agents.some((agent) => !isValidAddress(agent)))) {
+      throw new Error(`${label} must contain valid non-zero addresses`);
+    }
   }
 
   return {
@@ -107,7 +128,7 @@ export function depositGasToPool(pool: SponsorshipPool, amountWei: bigint, verif
   if (amountWei <= 0n) {
     throw new Error('deposit amount must be positive');
   }
-  if (!verifyDeposit?.(structuredClone(pool), amountWei)) {
+  if (verifyDeposit?.(structuredClone(pool), amountWei) !== true) {
     throw new Error('Verified gas deposit required');
   }
   return {
@@ -124,6 +145,12 @@ export function validateSponsorshipEligibility(
   request: RelayRequest,
   gasPriceWei: bigint
 ): { eligible: boolean; reason?: string } {
+  if (!isValidAddress(request.agent)) {
+    return { eligible: false, reason: 'agent must be a valid non-zero EVM address' };
+  }
+  if (!isValidAddress(request.token)) {
+    return { eligible: false, reason: 'token must be a valid non-zero EVM address' };
+  }
   const agentLower = request.agent.toLowerCase();
   const tokenLower = request.token.toLowerCase();
   if (request.estimatedGas <= 0n || gasPriceWei <= 0n || request.amount <= 0n) {
@@ -133,22 +160,31 @@ export function validateSponsorshipEligibility(
     return { eligible: false, reason: 'nonce missing or already consumed' };
   }
 
-  if (pool.policy.blacklistedAgents?.includes(agentLower)) {
+  // Policy lists may contain checksummed addresses (for example, restored pool state);
+  // compare them case-insensitively like request addresses.
+  const policyHasAgent = (agents: readonly string[] | undefined) =>
+    agents?.some((agent) => agent.toLowerCase() === agentLower) ?? false;
+
+  if (policyHasAgent(pool.policy.blacklistedAgents)) {
     return { eligible: false, reason: 'agent is blacklisted from gas sponsorship' };
   }
 
   if (
     pool.policy.whitelistedAgents &&
     pool.policy.whitelistedAgents.length > 0 &&
-    !pool.policy.whitelistedAgents.includes(agentLower)
+    !policyHasAgent(pool.policy.whitelistedAgents)
   ) {
     return { eligible: false, reason: 'agent is not in sponsor whitelist' };
   }
 
-  if (!pool.policy.allowedTokens.includes(tokenLower)) {
+  if (!pool.policy.allowedTokens.some((token) => token.toLowerCase() === tokenLower)) {
     return { eligible: false, reason: `token ${request.token} not supported by paymaster policy` };
   }
 
+  const policyError = paymasterPolicyError(pool.policy);
+  if (policyError) {
+    return { eligible: false, reason: `sponsorship policy is invalid: ${policyError}` };
+  }
   if (request.estimatedGas > pool.policy.maxGasLimitPerTx) {
     return { eligible: false, reason: `estimated gas ${request.estimatedGas} exceeds max limit ${pool.policy.maxGasLimitPerTx}` };
   }
@@ -186,7 +222,7 @@ export function executeSponsoredRelay(
   if (!check.eligible) {
     throw new Error(`Sponsorship rejected: ${check.reason}`);
   }
-  if (!verifyRequest?.(structuredClone(pool), { ...request })) {
+  if (verifyRequest?.(structuredClone(pool), { ...request }) !== true) {
     throw new Error('Verified signed relay request required');
   }
 
@@ -248,4 +284,38 @@ export function getPaymasterMetrics(pools: SponsorshipPool[]): PaymasterMetrics 
     totalSpentWei: totalSpent,
     activeSponsors: sponsors.size,
   };
+}
+
+const POLICY_ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/;
+const POLICY_ZERO_ADDRESS_PATTERN = /^0x0{40}$/i;
+
+function isValidPolicyAddress(value: unknown): value is string {
+  return typeof value === 'string' &&
+    POLICY_ADDRESS_PATTERN.test(value) &&
+    !POLICY_ZERO_ADDRESS_PATTERN.test(value);
+}
+
+function paymasterPolicyError(policy: unknown): string | null {
+  if (!policy || typeof policy !== 'object' || Array.isArray(policy)) {
+    return 'policy must be an object';
+  }
+  const candidate = policy as Partial<PaymasterPolicy>;
+  if (typeof candidate.maxGasLimitPerTx !== 'bigint' || candidate.maxGasLimitPerTx <= 0n) {
+    return 'maxGasLimitPerTx must be a positive bigint';
+  }
+  if (typeof candidate.dailyAgentGasCapWei !== 'bigint' || candidate.dailyAgentGasCapWei < 0n) {
+    return 'dailyAgentGasCapWei must be a non-negative bigint';
+  }
+  if (!Array.isArray(candidate.allowedTokens) || candidate.allowedTokens.some((token) => !isValidPolicyAddress(token))) {
+    return 'allowedTokens must contain valid non-zero addresses';
+  }
+  for (const [label, agents] of [
+    ['whitelistedAgents', candidate.whitelistedAgents],
+    ['blacklistedAgents', candidate.blacklistedAgents],
+  ] as const) {
+    if (agents !== undefined && (!Array.isArray(agents) || agents.some((agent) => !isValidPolicyAddress(agent)))) {
+      return `${label} must contain valid non-zero addresses`;
+    }
+  }
+  return null;
 }
