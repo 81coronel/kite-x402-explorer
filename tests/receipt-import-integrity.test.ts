@@ -134,3 +134,25 @@ test('array or primitive nested envelope fields and null build inputs fail clean
 
   assert.throws(() => buildVerifiableReceipt(null as unknown as PaymentProofRecord), /Unsupported receipt network/);
 });
+
+test('receipt import checks explicit authorization claims before filling missing fields', () => {
+  const receipt = buildVerifiableReceipt({ ...settledProof, payerAddress: '0x' + 'ab'.repeat(20) });
+  const check = (fields: Record<string, unknown>) => parseAndValidateReceipt({
+    ...receipt,
+    payment: {
+      ...receipt.payment,
+      authorization: { ...receipt.payment.authorization, nonce: OTHER_TX, ...fields },
+    },
+  }).valid;
+
+  assert.equal(check({}), true);
+  assert.equal(check({ value: '0' + settledProof.amountRaw }), true);
+  assert.equal(check({ from: '0x' + 'AB'.repeat(20), to: PAYEE }), true);
+  assert.equal(check({ nonce: '0x0', to: PAYEE }), false);
+  for (const fields of [{ from: OTHER }, { to: OTHER }, { value: '1' },
+    { from: null }, { to: null }, { value: null }]) {
+    assert.equal(check(fields), false, JSON.stringify(fields));
+    assert.equal(check({ ...fields, nonce: '0x0' }), false, JSON.stringify(fields));
+  }
+  assert.equal(parseAndValidateReceipt(receipt).valid, true);
+});
