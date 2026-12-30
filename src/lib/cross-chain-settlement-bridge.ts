@@ -171,6 +171,13 @@ export function attestBridgeFulfillment(
   },
   verifyFulfillment?: (intent: CrossChainBridgeIntent, proof: typeof params) => boolean,
 ): CrossChainBridgeIntent {
+  const attestationTimestamp = params.timestamp ?? Date.now();
+  if (!Number.isSafeInteger(intent.createdAt) || intent.createdAt < 0) {
+    throw new Error('Invalid bridge intent creation timestamp');
+  }
+  if (attestationTimestamp < intent.createdAt) {
+    throw new Error('Bridge attestation timestamp cannot precede intent creation');
+  }
   // 先固定经验证的意图和目的链证据，回调修改不能替换最终结算结果。
   intent = { ...intent };
   params = { ...params };
