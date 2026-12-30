@@ -32,6 +32,19 @@ export interface ReceiptReplayStore {
   claim(receiptId: string): Promise<boolean>;
 }
 
+const TX_HASH_PATTERN = /^0x[0-9a-fA-F]{64}$/;
+const ZERO_TX_HASH_PATTERN = /^0x0{64}$/i;
+const EVM_ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/;
+const ZERO_ADDRESS_PATTERN = /^0x0{40}$/i;
+
+function isValidNonZeroTxHash(value: unknown): value is string {
+  return typeof value === 'string' && TX_HASH_PATTERN.test(value) && !ZERO_TX_HASH_PATTERN.test(value);
+}
+
+function isValidNonZeroAddress(value: unknown): value is string {
+  return typeof value === 'string' && EVM_ADDRESS_PATTERN.test(value) && !ZERO_ADDRESS_PATTERN.test(value);
+}
+
 function sameCaseInsensitiveText(a: unknown, b: unknown): boolean {
   return typeof a === 'string' && typeof b === 'string' &&
     a.toLowerCase() === b.toLowerCase();
@@ -40,7 +53,10 @@ function sameCaseInsensitiveText(a: unknown, b: unknown): boolean {
 function matchesConfirmedReceipt(confirmed: PaymentReceipt | null, receipt: PaymentReceipt): boolean {
   if (!confirmed || typeof confirmed !== 'object' ||
       typeof confirmed.chainId !== 'number' ||
-      typeof confirmed.txHash !== 'string' ||
+      !isValidNonZeroTxHash(confirmed.txHash) ||
+      !isValidNonZeroAddress(confirmed.payer) ||
+      !isValidNonZeroAddress(confirmed.recipient) ||
+      !isValidNonZeroAddress(confirmed.tokenAddress) ||
       typeof confirmed.blockNumber !== 'number' ||
       typeof confirmed.timestamp !== 'number' ||
       typeof confirmed.amount !== 'bigint') {
@@ -63,6 +79,9 @@ export class CrossChainReceiptProver {
   ) {}
 
   public generateReceiptId(receipt: PaymentReceipt): string {
+    if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) {
+      return ':';
+    }
     const txHash = typeof receipt.txHash === 'string' ? receipt.txHash.toLowerCase() : '';
     return `${receipt.chainId}:${txHash}`;
   }
@@ -73,12 +92,23 @@ export class CrossChainReceiptProver {
     maxAgeSeconds: number = 86400,
     nowSeconds?: number
   ): Promise<VerificationResult> {
+    if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) {
+      return {
+        isValid: false,
+        receiptId: ':',
+        chainId: 0,
+        settlementAgeSeconds: 0,
+        reason: 'Invalid receipt payload',
+      };
+    }
+
     // await 前固定声明，防止回查时把旧重放 ID 与被改写的付款内容混用。
     receipt = { ...receipt };
     const receiptId = this.generateReceiptId(receipt);
     const now = nowSeconds ?? Math.floor(Date.now() / 1000);
 
-    if (!supportedChains.includes(receipt.chainId)) {
+    if (!Number.isSafeInteger(receipt.chainId) || receipt.chainId <= 0 ||
+        !Array.isArray(supportedChains) || !supportedChains.includes(receipt.chainId)) {
       return {
         isValid: false,
         receiptId,
@@ -88,7 +118,7 @@ export class CrossChainReceiptProver {
       };
     }
 
-    if (!/^0x[0-9a-fA-F]{64}$/.test(receipt.txHash)) {
+    if (!isValidNonZeroTxHash(receipt.txHash)) {
       return {
         isValid: false,
         receiptId,
@@ -98,7 +128,19 @@ export class CrossChainReceiptProver {
       };
     }
 
-    if (receipt.amount <= 0n) {
+    if (!isValidNonZeroAddress(receipt.payer) ||
+        !isValidNonZeroAddress(receipt.recipient) ||
+        !isValidNonZeroAddress(receipt.tokenAddress)) {
+      return {
+        isValid: false,
+        receiptId,
+        chainId: receipt.chainId,
+        settlementAgeSeconds: 0,
+        reason: 'Invalid payer, recipient, or token address',
+      };
+    }
+
+    if (typeof receipt.amount !== 'bigint' || receipt.amount <= 0n) {
       return {
         isValid: false,
         receiptId,
