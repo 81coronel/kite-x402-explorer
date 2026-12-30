@@ -191,6 +191,9 @@ export function createSubscription(
   const terms = { ...plan };
   const settings = options ? { ...options } : undefined;
   validateSubscriptionPlan(terms);
+  if (settings?.autoRenew !== undefined && typeof settings.autoRenew !== 'boolean') {
+    throw new Error('autoRenew must be a boolean');
+  }
 
   if (!isValidAddress(subscriber)) {
     throw new Error(`Invalid subscriber address: ${subscriber}`);
@@ -459,6 +462,9 @@ export function processSubscriptionRenewal(
   invoice: RenewalInvoice;
 } {
   // 续费从已验证的订阅和套餐快照计价，验证回调不能改写账单金额或下一账期。
+  if (!options || typeof options.paymentSuccess !== 'boolean') {
+    throw new Error('paymentSuccess must be a boolean');
+  }
   const currentSubscription = { ...subscription };
   const currentPlan = { ...plan };
   const paymentSuccess = options.paymentSuccess;
