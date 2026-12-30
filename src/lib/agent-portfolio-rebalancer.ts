@@ -99,6 +99,7 @@ export class AgentPortfolioRebalancer {
       throw new Error(`Total target allocations must sum exactly to 10000 bps (100%), got ${totalWeight}`);
     }
 
+    validateAllocationAddresses(targetAllocations);
     this.rebalanceThresholdBps = rebalanceThresholdBps;
   }
 
@@ -109,6 +110,7 @@ export class AgentPortfolioRebalancer {
     agentAddress: string,
     balances: PortfolioAssetBalance[]
   ): RebalanceEvaluationResult {
+    validateBalanceInputs(balances);
     const supplied = new Set<string>();
     for (const asset of balances) {
       if (typeof asset.tokenSymbol !== 'string' || asset.tokenSymbol.trim().length === 0) {
@@ -249,5 +251,28 @@ export class AgentPortfolioRebalancer {
   public getTargetAllocation(tokenSymbol: string): TokenAllocation | undefined {
     const allocation = this.allocations.get(tokenSymbol.toUpperCase());
     return allocation ? { ...allocation } : undefined;
+  }
+}
+
+function validateAllocationAddresses(targetAllocations: TokenAllocation[]): void {
+  for (const alloc of targetAllocations) {
+    if (typeof alloc.tokenAddress !== 'string' || alloc.tokenAddress.trim().length === 0) {
+      throw new Error(`Token address must be a non-empty string for ${alloc.tokenSymbol}`);
+    }
+  }
+}
+
+function validateBalanceInputs(balances: PortfolioAssetBalance[]): void {
+  for (const asset of balances) {
+    if (typeof asset.tokenSymbol !== 'string' || asset.tokenSymbol.trim().length === 0) {
+      throw new Error('Balance token symbol must be a non-empty string');
+    }
+    const symbol = asset.tokenSymbol.trim().toUpperCase();
+    if (typeof asset.tokenAddress !== 'string' || asset.tokenAddress.trim().length === 0) {
+      throw new Error(`Balance token address must be a non-empty string for ${symbol}`);
+    }
+    if (typeof asset.balance !== 'bigint' || typeof asset.priceUsdAtomic !== 'bigint') {
+      throw new Error(`Invalid balance, price, or decimals for ${symbol}`);
+    }
   }
 }
