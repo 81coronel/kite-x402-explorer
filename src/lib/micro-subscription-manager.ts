@@ -147,7 +147,7 @@ export function computePeriodDurationMs(cadence: SubscriptionCadence, customDura
  * Validates plan parameters to ensure solvency and invariant guarantees.
  */
 export function validateSubscriptionPlan(plan: SubscriptionPlan): void {
-  if (!plan.planId || plan.planId.trim() === '') {
+  if (typeof plan.planId !== 'string' || plan.planId.trim() === '') {
     throw new Error('Subscription planId must not be empty');
   }
   if (!isValidAddress(plan.provider)) {
@@ -156,16 +156,16 @@ export function validateSubscriptionPlan(plan: SubscriptionPlan): void {
   if (!Number.isSafeInteger(plan.periodDurationMs) || plan.periodDurationMs <= 0) {
     throw new Error('Period duration must be strictly positive');
   }
-  if (plan.baseCostWei < 0n) {
+  if (typeof plan.baseCostWei !== 'bigint' || plan.baseCostWei < 0n) {
     throw new Error('Base plan cost cannot be negative');
   }
   if (!Number.isSafeInteger(plan.includedUnits) || plan.includedUnits < 0) {
     throw new Error('Included units must be a non-negative safe integer');
   }
-  if (plan.overageUnitPriceWei < 0n) {
+  if (typeof plan.overageUnitPriceWei !== 'bigint' || plan.overageUnitPriceWei < 0n) {
     throw new Error('Overage unit price cannot be negative');
   }
-  if (plan.maxSpendCapWei <= 0n) {
+  if (typeof plan.maxSpendCapWei !== 'bigint' || plan.maxSpendCapWei <= 0n) {
     throw new Error('Maximum spend cap must be strictly positive');
   }
   if (plan.baseCostWei > plan.maxSpendCapWei) {
