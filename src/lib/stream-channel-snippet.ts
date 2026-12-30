@@ -23,6 +23,12 @@ export function buildStreamChannelSnippet(service: ServiceManifest, chainId: num
   }
   const capacity = 10n ** BigInt(chain.assetDecimals);
   const chunkCost = capacity / 1000n;
+  // The example is meant to run against the router it imports: a placeholder
+  // payer is rejected by openStreamChannel, and the quoted manifest values
+  // must be JSON string literals, not raw template text.
+  const channelId = `chan_${service.name.replace(/-/g, '_')}_01`;
+  const payer = '0x' + '11'.repeat(20);
+  const recipient = service.pay_to;
 
   return `// Local prototype only: ./stream-channel-router is Explorer-local source, not an installable package or published Kite SDK.
 // Kite Stream Channel Micropayment Ticket (EIP-155: ${chain.chainId})
@@ -31,9 +37,9 @@ import { openStreamChannel, allocateStreamTicket } from './stream-channel-router
 
 // 1. Open off-chain micro-channel with recipient
 const channel = openStreamChannel(
-  "chan_${service.name.replace(/-/g, '_')}_01",
-  "0xYourPayerAddressHere",
-  "${service.pay_to}",
+  ${JSON.stringify(channelId)},
+  "${payer}", // example payer address; use the payer's own EVM address
+  ${JSON.stringify(recipient)},
   ${capacity}n // 1.0 ${chain.assetSymbol} capacity
 );
 
