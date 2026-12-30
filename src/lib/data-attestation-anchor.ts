@@ -119,7 +119,7 @@ export function evaluateDataAttestation(
     };
   }
 
-  if (!isValidBytes32(record.attestationNonce) || baseFeeUnits <= 0n) {
+  if (!isValidBytes32(record.attestationNonce) || typeof baseFeeUnits !== 'bigint' || baseFeeUnits <= 0n) {
     return {
       isValid: false,
       datasetId: record.datasetId,
