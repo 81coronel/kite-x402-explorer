@@ -2,8 +2,16 @@ import type { DirectoryProvenance } from '../../services/directory-client.js';
 
 const registryCommits = 'https://github.com/gokite-ai/kite-x402-services/commit/';
 
+/** Parses a recorded fetch time, ignoring malformed values instead of rendering Invalid Date. */
+function parseFetchedAt(value: string | null): Date | null {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date : null;
+}
+
 export function DirectoryProvenanceDetails({registry}: {registry: DirectoryProvenance}) {
   const {source, commit, fetchedAt, stale, error, errors} = registry;
+  const fetchedDate = parseFetchedAt(fetchedAt);
   let snapshotStatus = source === 'official' ? 'Current' : 'Bundled';
   if (stale) snapshotStatus = 'Stale';
   if (source === 'official' && !commit) snapshotStatus = 'Unavailable';
@@ -20,9 +28,9 @@ export function DirectoryProvenanceDetails({registry}: {registry: DirectoryProve
         <dt>Source commit</dt>
         <dd>{commit ? <a href={registryCommits + commit}><code>{commit}</code></a> : 'Unavailable'}</dd>
         <dt>Last successful fetch</dt>
-        <dd>{fetchedAt ? (
-          <time dateTime={fetchedAt}>
-            {new Date(fetchedAt).toLocaleString(undefined, {dateStyle:'medium', timeStyle:'long'})}
+        <dd>{fetchedDate ? (
+          <time dateTime={fetchedAt ?? undefined}>
+            {fetchedDate.toLocaleString(undefined, {dateStyle:'medium', timeStyle:'long'})}
           </time>
         ) : 'Unavailable'}</dd>
         <dt>Snapshot status</dt>
