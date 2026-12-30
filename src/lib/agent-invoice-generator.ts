@@ -157,7 +157,9 @@ export class AgentInvoiceGenerator {
     if (typeof txHash !== 'string' || txHash.trim().length === 0) {
       throw new Error('Settlement transaction already used or missing');
     }
-    const txKey = `${invoice.network.toLowerCase()}:${txHash.toLowerCase()}`;
+    // 哈希两端的空白不改变交易身份：验证、去重键和落账记录必须使用同一个规范化值。
+    const normalizedTxHash = txHash.trim();
+    const txKey = `${invoice.network.toLowerCase()}:${normalizedTxHash.toLowerCase()}`;
     if (this.settledTxHashes.has(txKey)) {
       throw new Error('Settlement transaction already used or missing');
     }
@@ -168,13 +170,13 @@ export class AgentInvoiceGenerator {
     this.verifyingTxHashes.add(txKey);
     try {
       // 付款验证必须同步明确返回 true；Promise 等真值不能提前完成结算。
-      const verified = verifyPayment?.(this.copyInvoice(invoice), txHash);
+      const verified = verifyPayment?.(this.copyInvoice(invoice), normalizedTxHash);
       if (verified !== true) {
         throw new Error('Settlement payment verification failed');
       }
       invoice.status = 'SETTLED';
       invoice.settledAt = Date.now();
-      invoice.settlementTxHash = txHash;
+      invoice.settlementTxHash = normalizedTxHash;
       this.settledTxHashes.add(txKey);
       return this.copyInvoice(invoice);
     } finally {
