@@ -167,6 +167,9 @@ export function openEscrowDispute(
   if (!Number.isSafeInteger(now) || now < 0) {
     throw new RangeError('Dispute timestamp must be a non-negative safe integer');
   }
+  if (now < escrowSnapshot.createdAt) {
+    throw new RangeError('Dispute timestamp cannot precede escrow creation');
+  }
   if (verifyInitiator?.({ ...escrowSnapshot, arbiters: [...escrowSnapshot.arbiters] }, params.initiator) !== true) {
     throw new Error('Verified dispute initiator required');
   }
