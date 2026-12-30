@@ -61,6 +61,8 @@ export interface SLARefundVoucher {
 export class AgentSLAOracle {
   private slaConfigs: Map<string, SLASpec> = new Map();
   private heartbeats: Map<string, AgentHeartbeat[]> = new Map();
+  private heartbeatVersions: Map<string, number> = new Map();
+  private slashedVersions: Map<string, number> = new Map();
   private penalties: SLAViolationPenalty[] = [];
   private refundVouchers: Map<string, SLARefundVoucher> = new Map();
   private allocatedRefunds: Map<string, number> = new Map();
@@ -87,6 +89,7 @@ export class AgentSLAOracle {
       list.shift();
     }
     this.heartbeats.set(ping.serviceId, list);
+    this.heartbeatVersions.set(ping.serviceId, (this.heartbeatVersions.get(ping.serviceId) ?? 0) + 1);
   }
 
   /**
@@ -152,6 +155,11 @@ export class AgentSLAOracle {
     if (metrics.isCompliant || metrics.totalPings < 10) {
       return null;
     }
+    // 每份证据最多执行一次罚没；重复轮询同一批心跳不能反复扣除抵押金。
+    const version = this.heartbeatVersions.get(serviceId) ?? 0;
+    if (this.slashedVersions.get(serviceId) === version) {
+      return null;
+    }
 
     let reason: SLAViolationPenalty['violationReason'] = 'UPTIME_BREACH';
     if (metrics.uptimePercent < spec.minUptimePercent) {
@@ -178,6 +186,7 @@ export class AgentSLAOracle {
     };
 
     this.penalties.push(penalty);
+    this.slashedVersions.set(serviceId, version);
     return { ...penalty };
   }
 
