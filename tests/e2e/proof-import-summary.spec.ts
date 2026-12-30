@@ -119,3 +119,33 @@ test('an unreadable receipt file can be retried without disturbing saved proofs'
   await expect(drawer.getByRole('alert')).toHaveCount(0);
   expect(await ids()).toEqual(['first', 'second']);
 });
+
+test('a mixed receipt import preserves provenance and drops contradictory settlements', async ({ page }) => {
+  await page.route('**/api/probe/**', route => route.abort());
+  await page.goto('/');
+  await page.getByRole('button', { name: /^Proofs/ }).click();
+  const drawer = page.getByRole('dialog', { name: 'Persistent Proof Logs' });
+  const address = '0x' + '11'.repeat(20);
+  const failed = {
+    timestamp: '2026-12-30T00:00:00Z', serviceName: 'weather', serviceDisplayName: 'Weather',
+    endpointPath: '/weather', httpMethod: 'GET', network: 'eip155:2368', tokenSymbol: 'pieUSD',
+    tokenAddress: address, amountFormatted: '1 pieUSD', amountRaw: '1000000000000000000',
+    payerAddress: address, payToAddress: address, status: 'failed', responseStatus: 500,
+  };
+  const receipts = [
+    { ...failed, id: 'legacy' },
+    { ...failed, id: 'demo', source: 'simulation' },
+    { ...failed, id: 'report', source: 'reported' },
+    { ...failed, id: 'conflict', settled: true },
+  ];
+  await drawer.locator('input[type="file"]').setInputFiles({
+    name: 'sources.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ receipts })),
+  });
+  await expect(drawer.getByRole('status')).toContainText('Imported 3 new proof records');
+  await expect(drawer.getByRole('status')).toContainText('1 invalid');
+  await page.reload();
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('kite_x402_proof_records_v1')!));
+  expect(stored.map(({ id, source }: { id: string; source: string }) => [id, source])).toEqual([
+    ['legacy', 'unverified'], ['demo', 'simulation'], ['report', 'reported'],
+  ]);
+});

@@ -17,7 +17,11 @@ function computeReceiptDigest(proof: Pick<PaymentProofRecord, 'id' | 'network' |
 }
 
 function receiptSource(proof: PaymentProofRecord): ProofSource {
-  return proof.source ?? (proof.status === 'simulated' ? 'simulation' : 'reported');
+  if (proof.source !== undefined) return proof.source;
+  if (proof.status === 'simulated') return 'simulation';
+  if (proof.status === 'settled') return 'reported';
+  // A failed attempt can come from either path, even if it includes a transaction hash.
+  return 'unverified';
 }
 
 function receiptEvidenceErrors(value: unknown): string[] {
@@ -28,8 +32,11 @@ function receiptEvidenceErrors(value: unknown): string[] {
   if (proof.status === 'simulated' && source !== 'simulation') {
     errors.push('A simulated status requires a simulation source');
   }
+  if (proof.status === 'simulated' && (proof.responseStatus < 200 || proof.responseStatus >= 300)) {
+    errors.push('A successful simulation requires a successful HTTP response');
+  }
   if (proof.status === 'settled') {
-    if (source === 'simulation') errors.push('A simulation cannot report settlement');
+    if (source !== 'reported') errors.push('A simulation or unverified source cannot report settlement');
     if (proof.responseStatus < 200 || proof.responseStatus >= 300) {
       errors.push('A reported settlement requires a successful HTTP response');
     }
@@ -110,6 +117,8 @@ export function buildVerifiableReceipt(record: PaymentProofRecord): VerifiablePa
       guaranteeNote:
         source === 'simulation'
           ? 'This record describes a local simulation.'
+          : source === 'unverified'
+          ? 'The origin of this unsuccessful attempt is unverified. It provides no evidence of settlement.'
           : proof.status === 'settled'
           ? 'This record reports settlement. Verify the transaction independently on-chain.'
           : 'This record does not verify an on-chain settlement or final token balance.',
@@ -212,8 +221,10 @@ export function parseAndValidateReceipt(rawJson: unknown): ReceiptValidationResu
   if (!isPlainObject(rawJson))
     return { valid: false, errors: ['Expected a receipt object'] };
   const r = rawJson;
-  let candidate: unknown = r;
-  let expectedDigest: unknown;
+  if (r.verification !== undefined && !isPlainObject(r.verification))
+    return { valid: false, errors: ['Invalid receipt verification metadata'] };
+  const expectedDigest = r.verification?.receiptDigest;
+  let candidate = r;
   const isEnvelope =
     Object.hasOwn(r, '$schema') ||
     Object.hasOwn(r, 'protocol') ||
@@ -224,13 +235,6 @@ export function parseAndValidateReceipt(rawJson: unknown): ReceiptValidationResu
         !isPlainObject(r.protocol) || r.protocol.version !== 2 ||
         !isPlainObject(r.service) || !isPlainObject(r.payment))
       return { valid: false, errors: ['Unsupported or incomplete receipt schema'] };
-    if (r.verification !== undefined) {
-      if (!isPlainObject(r.verification))
-        return { valid: false, errors: ['Invalid receipt verification metadata'] };
-      if (r.verification.clientVerified !== undefined && r.verification.clientVerified !== false)
-        return { valid: false, errors: ['Imported receipts cannot claim client verification'] };
-      expectedDigest = r.verification.receiptDigest;
-    }
     const p = r.payment;
     const s = r.service;
     const settlement = p.settlement;
@@ -271,7 +275,6 @@ export function parseAndValidateReceipt(rawJson: unknown): ReceiptValidationResu
       endpointPath: s.endpoint, httpMethod: s.method, network: p.network, tokenSymbol: p.tokenSymbol,
       tokenAddress: p.assetContract, amountFormatted: p.amountFormatted, amountRaw: p.amountRaw,
       payerAddress: p.payer, payToAddress: p.payTo, status: settlement.status, txHash: settlement.txHash,
-      source: r.verification?.source,
       responseStatus: s.responseStatus === undefined ? legacyResponseStatus : s.responseStatus,
       ...(auth.nonce !== '0x0' ? { eip3009Details: {
         from: p.payer, to: p.payTo, value: p.amountRaw, nonce: auth.nonce,
@@ -280,15 +283,54 @@ export function parseAndValidateReceipt(rawJson: unknown): ReceiptValidationResu
       } } : {}),
     };
   }
-  const errors = receiptEvidenceErrors(candidate);
-  if (errors.length === 0 && expectedDigest !== undefined) {
-    const computed = computeReceiptDigest(candidate as PaymentProofRecord);
-    if (typeof expectedDigest !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(expectedDigest) ||
-        expectedDigest.toLowerCase() !== computed.toLowerCase()) {
-      errors.push('Receipt digest does not match payment fields');
+  return validateImportedProof(candidate, [r, r.verification, r.settlement, r.payment?.settlement], expectedDigest);
+}
+
+// Compare duplicate claims before redaction removes fields outside the storage format.
+function validateImportedProof(
+  candidate: Record<string, unknown>,
+  claims: unknown[],
+  expectedDigest: unknown,
+): ReceiptValidationResult {
+  let source: unknown;
+  let simulated: boolean | undefined;
+  const settled = candidate.status === 'settled';
+  for (const claim of claims) {
+    if (claim === undefined) continue;
+    if (!isPlainObject(claim)) return { valid: false, errors: ['Invalid settlement metadata'] };
+    if (claim.clientVerified !== undefined && claim.clientVerified !== false)
+      return { valid: false, errors: ['Imported receipts cannot claim client verification'] };
+    if ((claim.status !== undefined && claim.status !== candidate.status) ||
+        (claim.txHash !== undefined && claim.txHash !== candidate.txHash) ||
+        (claim.settled !== undefined && claim.settled !== settled) ||
+        (claim.settledOnChain !== undefined && claim.settledOnChain !== settled)) {
+      return { valid: false, errors: ['Inconsistent settlement evidence'] };
+    }
+    if (claim.source !== undefined) {
+      if (source !== undefined && claim.source !== source)
+        return { valid: false, errors: ['Conflicting receipt sources'] };
+      source = claim.source;
+    }
+    if (claim.simulated !== undefined) {
+      if (typeof claim.simulated !== 'boolean' || (simulated !== undefined && claim.simulated !== simulated))
+        return { valid: false, errors: ['Conflicting simulation evidence'] };
+      simulated = claim.simulated;
     }
   }
-  return errors.length ? { valid: false, errors } : {
-    valid: true, errors: [], proofRecord: redactProof(candidate as PaymentProofRecord),
-  };
+  if (source === undefined && simulated) source = 'simulation';
+  const record = { ...candidate, source };
+  const errors = receiptEvidenceErrors(record);
+  if (errors.length) return { valid: false, errors };
+  const proof = record as PaymentProofRecord;
+  const resolved = receiptSource(proof);
+  if (simulated !== undefined && simulated !== (resolved === 'simulation'))
+    return { valid: false, errors: ['Conflicting simulation evidence'] };
+  if (expectedDigest !== undefined) {
+    const computed = computeReceiptDigest(proof);
+    if (typeof expectedDigest !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(expectedDigest) ||
+        expectedDigest.toLowerCase() !== computed.toLowerCase()) {
+      return { valid: false, errors: ['Receipt digest does not match payment fields'] };
+    }
+  }
+  return { valid: true, errors: [], proofRecord: { ...redactProof(proof), source: resolved } };
 }

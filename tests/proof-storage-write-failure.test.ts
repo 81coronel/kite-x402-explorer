@@ -76,8 +76,9 @@ test('retried proof import commits and notifies only after storage succeeds', (t
   importProofs([incoming]);
   f.failures.write = false;
   assert.deepEqual(importProofs([incoming]), { added: 1, skipped: 0, total: 2 });
-  assert.deepEqual(f.events, [[existing, incoming]]);
-  assert.deepEqual(getStoredProofs(), [existing, incoming]);
+  const imported = { ...incoming, source: 'simulation' };
+  assert.deepEqual(f.events, [[existing, imported]]);
+  assert.deepEqual(getStoredProofs(), [existing, imported]);
 });
 
 for (const operation of ['save', 'import', 'delete'] as const) {

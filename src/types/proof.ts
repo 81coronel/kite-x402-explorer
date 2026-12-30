@@ -9,7 +9,8 @@ export type ProofStatus =
   | 'expired_sig'
   | 'failed';
 
-export type ProofSource = 'simulation' | 'reported';
+// Unverified identifies a failure whose origin cannot be recovered from legacy data.
+export type ProofSource = 'simulation' | 'reported' | 'unverified';
 
 export interface EIP3009AuthDetails {
   from: string;

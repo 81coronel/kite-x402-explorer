@@ -1,5 +1,6 @@
 import type { PaymentProofRecord } from '../types/proof.js';
 import { isProofRecord } from '../lib/proof-schema.js';
+import { parseAndValidateReceipt } from '../lib/receipt-exporter.js';
 import { hasPrivateFields, redactProof } from '../lib/proof-privacy.js';
 
 const STORAGE_KEY = 'kite_x402_proof_records_v1';
@@ -103,10 +104,11 @@ export function importProofs(
   const existingIds = new Set(current.map((p) => p.id));
   const newRecords: PaymentProofRecord[] = [];
 
-  for (const record of incoming) {
-    if (!isProofRecord(record)) continue;
+  for (const input of incoming) {
+    const { proofRecord: record } = parseAndValidateReceipt(input);
+    if (!record) continue;
     if (!existingIds.has(record.id)) {
-      newRecords.push(redactProof(record));
+      newRecords.push(record);
       existingIds.add(record.id);
     }
   }

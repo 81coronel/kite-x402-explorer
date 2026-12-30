@@ -69,7 +69,7 @@ probing. This list is separate from the general relay allowlist.
    - Use **Export Filtered** to download the receipts matching the current date range, search and status as one JSON report. **Export All** always includes the entire local history.
    - **Export CSV** downloads all matching receipts in list order, or the full history when no filters are active. Import the UTF-8 CSV with `amountRaw` and `id` as text in Excel to preserve long numbers and leading zeros. Use JSON for re-import.
    - Opening the app cleans older proof logs in place. If the browser blocks the write, the app still reads only redacted records and retries on the next read. Previously downloaded files are unchanged.
-   - `x402-receipt-v1.json` export marks local demonstrations as `simulated`; it is not proof of settlement.
+   - JSON imports and JSON or CSV exports retain the evidence source. A legacy success with no source is classified by its status as `simulation` or `reported`. Failures, aborts and expirations without a clear source stay `unverified`. Conflicting settlement claims are rejected. A reported transaction still requires independent on-chain verification.
    - Deleting one receipt or clearing history updates subscribers only after browser storage accepts the change. If storage refuses the operation, existing records remain visible and can be retried; the existing console diagnostic is retained. This removes local history only, not exported copies or on-chain activity.
 
 5. **Manifest Visual Builder & Schema Linter**:

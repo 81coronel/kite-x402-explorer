@@ -29,7 +29,8 @@ export function proofRecordErrors(value: unknown): string[] {
   }
   if (errors.length) return errors;
   if (!Object.hasOwn(KITE_CHAINS, record.network as string)) errors.push('Unsupported payment network');
-  if (record.source !== undefined && record.source !== 'simulation' && record.source !== 'reported')
+  if (record.source !== undefined && record.source !== 'simulation' &&
+      record.source !== 'reported' && record.source !== 'unverified')
     errors.push('Unknown receipt source');
   if (!statuses.has(record.status as string)) errors.push('Unknown proof status');
   if (!isProofTimestamp(record.timestamp)) errors.push('Invalid timestamp');
