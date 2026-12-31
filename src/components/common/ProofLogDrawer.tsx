@@ -49,6 +49,10 @@ const statusFilters: Record<ProofStatus | 'all', string> = {
   failed: 'Failed',
 };
 
+export function proofDetailsLabel(proof: Pick<PaymentProofRecord, 'serviceDisplayName' | 'httpMethod' | 'endpointPath'>): string {
+  return `Details for ${proof.serviceDisplayName}: ${proof.httpMethod} ${proof.endpointPath}`;
+}
+
 export function proofStatusLabel(status: ProofStatus): string {
   switch (status) {
     case 'settled': return 'Settlement Reported';
@@ -156,6 +160,7 @@ export const ProofLogDrawer: React.FC<ProofLogDrawerProps> = ({ isOpen, onClose 
 
   const dialogRef = React.useRef<HTMLDialogElement>(null);
   const titleId = React.useId();
+  const detailsIdPrefix = React.useId().replace(/:/g, '');
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -607,8 +612,9 @@ export const ProofLogDrawer: React.FC<ProofLogDrawerProps> = ({ isOpen, onClose 
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-              {filteredProofs.map((proof) => {
+              {filteredProofs.map((proof, index) => {
                 const isExpanded = expandedId === proof.id;
+                const detailsPanelId = `${detailsIdPrefix}-proof-details-${index}`;
                 const chainConfig = KITE_CHAINS[proof.network] || KITE_CHAINS['eip155:2368'];
                 const anomaly = anomalyById.get(proof.id);
 
@@ -679,6 +685,10 @@ export const ProofLogDrawer: React.FC<ProofLogDrawerProps> = ({ isOpen, onClose 
                           </div>
                         </div>
                         <button
+                          type="button"
+                          aria-label={proofDetailsLabel(proof)}
+                          aria-expanded={isExpanded}
+                          aria-controls={isExpanded ? detailsPanelId : undefined}
                           style={{
                             background: 'none',
                             border: 'none',
@@ -695,6 +705,7 @@ export const ProofLogDrawer: React.FC<ProofLogDrawerProps> = ({ isOpen, onClose 
                     {/* Expandable Details */}
                     {isExpanded && (
                       <div
+                        id={detailsPanelId}
                         style={{
                           marginTop: '1rem',
                           paddingTop: '1rem',
