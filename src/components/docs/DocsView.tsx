@@ -1,5 +1,8 @@
 import React from 'react';
 import { CheckCircle, Layers } from 'lucide-react';
+import { KITE_MAINNET, KITE_TESTNET } from '../../types/kite.js';
+
+const rpcHost = (rpcUrl: string) => new URL(rpcUrl).host;
 
 export const DocsView: React.FC = () => {
   return (
@@ -42,19 +45,19 @@ GET /v1/resource
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem', marginTop: '1.25rem' }}>
           <div style={{ background: 'var(--bg-secondary)', padding: '0.9rem', borderRadius: 'var(--radius-md)' }}>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>TESTNET (eip155:2368)</div>
-            <div style={{ fontSize: '0.92rem', fontWeight: 700, color: 'var(--accent-cyan)' }}>pieUSD Token</div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '2px' }}>18 decimals, RPC: rpc-testnet.gokite.ai</div>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>TESTNET ({KITE_TESTNET.network})</div>
+            <div style={{ fontSize: '0.92rem', fontWeight: 700, color: 'var(--accent-cyan)' }}>{KITE_TESTNET.assetSymbol} Token</div>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '2px' }}>{KITE_TESTNET.assetDecimals} decimals, RPC: {rpcHost(KITE_TESTNET.rpcUrl)}</div>
           </div>
           <div style={{ background: 'var(--bg-secondary)', padding: '0.9rem', borderRadius: 'var(--radius-md)' }}>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>MAINNET (eip155:2366)</div>
-            <div style={{ fontSize: '0.92rem', fontWeight: 700, color: '#c084fc' }}>USDC.e Token</div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '2px' }}>6 decimals, RPC: rpc.gokite.ai</div>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>MAINNET ({KITE_MAINNET.network})</div>
+            <div style={{ fontSize: '0.92rem', fontWeight: 700, color: '#c084fc' }}>{KITE_MAINNET.assetSymbol} Token</div>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '2px' }}>{KITE_MAINNET.assetDecimals} decimals, RPC: {rpcHost(KITE_MAINNET.rpcUrl)}</div>
           </div>
           <div style={{ background: 'var(--bg-secondary)', padding: '0.9rem', borderRadius: 'var(--radius-md)' }}>
             <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>SETTLEMENT FACILITATOR</div>
             <div style={{ fontSize: '0.92rem', fontWeight: 700, color: 'var(--accent-emerald)' }}>Gasless Settle</div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '2px' }}>https://facilitator.pieverse.io/v2</div>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '2px' }}>{KITE_MAINNET.facilitatorUrl}</div>
           </div>
         </div>
       </div>
