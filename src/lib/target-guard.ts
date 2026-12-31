@@ -5,12 +5,14 @@ import { isAddress } from 'viem';
 export interface SecurityPolicyViolation {
   code:
     | 'UNTRUSTED_RECIPIENT'
+    | 'UNSUPPORTED_SCHEME'
     | 'AMOUNT_EXCEEDS_CAP'
     | 'INVALID_AMOUNT'
     | 'UNSUPPORTED_NETWORK'
     | 'INVALID_ASSET_CONTRACT'
     | 'MALFORMED_RECIPIENT_ADDRESS'
     | 'TOKEN_DOMAIN_MISMATCH'
+    | 'INVALID_TIMEOUT'
     | 'SUSPICIOUS_HIGH_TIMEOUT';
   severity: 'CRITICAL' | 'HIGH' | 'WARNING';
   message: string;
@@ -55,6 +57,16 @@ export function auditX402ChallengeTarget(
   const violations: SecurityPolicyViolation[] = [];
   let riskScore = 0;
 
+  // 0. Only the exact EIP-3009 transfer scheme can be signed by this client.
+  if (accept.scheme !== 'exact') {
+    violations.push({
+      code: 'UNSUPPORTED_SCHEME',
+      severity: 'HIGH',
+      message: `Unsupported payment scheme: ${String(accept.scheme)}. Only "exact" can be signed.`,
+    });
+    riskScore += 40;
+  }
+
   // 1. Recipient Address Integrity
   if (!isAddress(accept.payTo)) {
     violations.push({
@@ -93,8 +105,9 @@ export function auditX402ChallengeTarget(
     riskScore += 40;
   }
 
-  // 3. Asset contract check against known Kite chain configs
-  const kiteConfig = KITE_CHAINS[accept.network];
+  // 3. Asset contract check against known Kite chain configs.
+  // Untrusted network names such as "constructor" must not resolve Object.prototype members.
+  const kiteConfig = Object.hasOwn(KITE_CHAINS, accept.network) ? KITE_CHAINS[accept.network] : undefined;
   // 已知 Kite 网络缺少 asset 也必须拒绝，不能跳过官方代币合约校验。
   const asset = accept.asset;
   if (kiteConfig) {
@@ -109,32 +122,43 @@ export function auditX402ChallengeTarget(
   }
 
   // 4. Amount Cap Inspection
-  try {
-    const requestedUnits = BigInt(accept.amount);
-    if (requestedUnits <= 0n) {
-      violations.push({
-        code: 'INVALID_AMOUNT',
-        severity: 'CRITICAL',
-        message: `Payment amount must be positive: ${accept.amount}`,
-      });
-      riskScore += 60;
-    }
-    const amountCap = policy.maxAmountCapUnitsByNetwork[accept.network];
-    if (amountCap !== undefined && requestedUnits > amountCap) {
-      violations.push({
-        code: 'AMOUNT_EXCEEDS_CAP',
-        severity: 'HIGH',
-        message: `Requested payment amount (${accept.amount} units) exceeds maximum safety policy cap (${amountCap.toString()})`,
-      });
-      riskScore += 30;
-    }
-  } catch {
+  // Amount must be a canonical decimal integer string; BigInt() alone also accepts
+  // signs, whitespace, hex literals and numbers, letting malformed challenges pass.
+  if (typeof accept.amount !== 'string' || !/^(0|[1-9][0-9]*)$/.test(accept.amount)) {
     violations.push({
       code: 'INVALID_AMOUNT',
       severity: 'CRITICAL',
-      message: `Invalid amount format specified in challenge: ${accept.amount}`,
+      message: `Invalid amount format specified in challenge: ${String(accept.amount)}`,
     });
     riskScore += 50;
+  } else {
+    try {
+      const requestedUnits = BigInt(accept.amount);
+      if (requestedUnits <= 0n) {
+        violations.push({
+          code: 'INVALID_AMOUNT',
+          severity: 'CRITICAL',
+          message: `Payment amount must be positive: ${accept.amount}`,
+        });
+        riskScore += 60;
+      }
+      const amountCap = policy.maxAmountCapUnitsByNetwork[accept.network];
+      if (amountCap !== undefined && requestedUnits > amountCap) {
+        violations.push({
+          code: 'AMOUNT_EXCEEDS_CAP',
+          severity: 'HIGH',
+          message: `Requested payment amount (${accept.amount} units) exceeds maximum safety policy cap (${amountCap.toString()})`,
+        });
+        riskScore += 30;
+      }
+    } catch {
+      violations.push({
+        code: 'INVALID_AMOUNT',
+        severity: 'CRITICAL',
+        message: `Invalid amount format specified in challenge: ${String(accept.amount)}`,
+      });
+      riskScore += 50;
+    }
   }
 
   // EIP-712 domain: the signer takes the token's domain name and version from
@@ -148,7 +172,7 @@ export function auditX402ChallengeTarget(
       extra.name !== undefined && extra.name !== expected.name ? `name ${JSON.stringify(extra.name)} (expected ${JSON.stringify(expected.name)})` : null,
       extra.version !== undefined && extra.version !== expected.version ? `version ${JSON.stringify(extra.version)} (expected ${JSON.stringify(expected.version)})` : null,
     ].filter((item): item is string => item !== null);
-    if (typeof accept.extra !== 'object' || accept.extra === null || mismatched.length > 0) {
+    if (typeof accept.extra !== 'object' || accept.extra === null || Array.isArray(accept.extra) || mismatched.length > 0) {
       violations.push({
         code: 'TOKEN_DOMAIN_MISMATCH',
         severity: 'HIGH',
@@ -159,13 +183,28 @@ export function auditX402ChallengeTarget(
   }
 
   // 5. Timeout inspection
-  if (accept.maxTimeoutSeconds && accept.maxTimeoutSeconds > policy.maxTimeoutSeconds) {
-    violations.push({
-      code: 'SUSPICIOUS_HIGH_TIMEOUT',
-      severity: 'WARNING',
-      message: `Payment challenge specifies abnormally high timeout: ${accept.maxTimeoutSeconds}s (Max recommended: ${policy.maxTimeoutSeconds}s)`,
-    });
-    riskScore += 15;
+  // The signer converts maxTimeoutSeconds into an exclusive deadline in whole
+  // seconds. Anything other than a positive finite number (0, negatives, NaN,
+  // Infinity, numeric strings) cannot describe a challenge lifetime, and the
+  // truthiness check this replaces skipped 0, NaN and non-numeric values.
+  // An omitted timeout is left to the signer and is not a violation.
+  const timeout = accept.maxTimeoutSeconds;
+  if (timeout !== undefined) {
+    if (typeof timeout !== 'number' || !Number.isFinite(timeout) || timeout <= 0) {
+      violations.push({
+        code: 'INVALID_TIMEOUT',
+        severity: 'HIGH',
+        message: `Payment challenge has an invalid timeout: ${String(timeout)}. Expected a positive number of seconds.`,
+      });
+      riskScore += 30;
+    } else if (!Number.isInteger(timeout) || timeout > policy.maxTimeoutSeconds) {
+      violations.push({
+        code: 'SUSPICIOUS_HIGH_TIMEOUT',
+        severity: 'WARNING',
+        message: `Payment challenge specifies abnormally high timeout: ${timeout}s (Max recommended: ${policy.maxTimeoutSeconds}s)`,
+      });
+      riskScore += 15;
+    }
   }
 
   const boundedRisk = Math.min(100, riskScore);

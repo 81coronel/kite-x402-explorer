@@ -46,6 +46,15 @@ export interface BatchHealthSummary {
   results: EndpointProbeResult[];
 }
 
+// 未知状态不会计入任何分类，导致计数与总数不一致或污染可用率。
+const PROBE_STATUSES: ReadonlySet<EndpointProbeResult['status']> = new Set(['healthy', 'degraded', 'unreachable']);
+
+function assertValidProbeStatus(status: EndpointProbeResult['status']): void {
+  if (!PROBE_STATUSES.has(status)) {
+    throw new RangeError('Probe status must be healthy, degraded or unreachable');
+  }
+}
+
 /**
  * Encodes batch contract read instructions conforming to the canonical Multicall3 aggregate3 interface.
  */
@@ -61,10 +70,20 @@ export function formatMulticall3Batch(calls: MulticallCall3[]): {
   };
 }
 
+// 无效延迟会污染平均值或把异常探测伪装成健康结果。
+function assertValidLatency(latencyMs: number): void {
+  if (typeof latencyMs !== 'number' || !Number.isFinite(latencyMs) || latencyMs < 0) {
+    throw new RangeError('Probe latency must be a non-negative finite number');
+  }
+}
+
 /**
  * Aggregates individual endpoint probe results into a comprehensive health summary.
  */
 export function aggregateProbeMetrics(results: EndpointProbeResult[]): BatchHealthSummary {
+  for (const result of results) {
+    assertValidLatency(result.latencyMs);
+  }
   if (results.length === 0) {
     return {
       totalProbed: 0,
@@ -78,12 +97,21 @@ export function aggregateProbeMetrics(results: EndpointProbeResult[]): BatchHeal
     };
   }
 
+  for (const result of results) {
+    assertValidProbeStatus(result.status);
+  }
+
   const healthyCount = results.filter((r) => r.status === 'healthy').length;
   const degradedCount = results.filter((r) => r.status === 'degraded').length;
   const unreachableCount = results.filter((r) => r.status === 'unreachable').length;
 
-  const totalLatency = results.reduce((acc, curr) => acc + curr.latencyMs, 0);
-  const averageLatencyMs = Math.round((totalLatency / results.length) * 10) / 10;
+  // 逐项累计均值并按比例缩放取整，避免大而有限的延迟样本相加或乘 10 后溢出为 Infinity。
+  let averageLatencyMs = 0;
+  for (let index = 0; index < results.length; index++) {
+    averageLatencyMs += (results[index].latencyMs - averageLatencyMs) / (index + 1);
+  }
+  const scaledAverage = averageLatencyMs * 10;
+  if (Number.isFinite(scaledAverage)) averageLatencyMs = Math.round(scaledAverage) / 10;
   const availabilityRatio = Math.round((healthyCount / results.length) * 1000) / 1000;
 
   return {
@@ -94,8 +122,15 @@ export function aggregateProbeMetrics(results: EndpointProbeResult[]): BatchHeal
     availabilityRatio,
     averageLatencyMs,
     timestamp: new Date().toISOString(),
-    results,
+    results: results.map((result) => ({ ...result })),
   };
+}
+
+// 无效状态码会让探测结果把非法响应误判为健康或降级。
+function assertValidHttpStatus(status: number, label: string): void {
+  if (typeof status !== 'number' || !Number.isInteger(status) || status < 100 || status > 599) {
+    throw new RangeError(`${label} must be an integer HTTP status from 100 to 599`);
+  }
 }
 
 /**
@@ -107,10 +142,13 @@ export function evaluateEndpointProbe(
   simulatedStatusCode: number = 402,
   simulatedHasHeader: boolean = true
 ): EndpointProbeResult {
+  assertValidLatency(simulatedLatencyMs);
   const isExpected402 = simulatedStatusCode === 402 && simulatedHasHeader;
   const isSuccess200 = simulatedStatusCode >= 200 && simulatedStatusCode < 300;
   // 显式探测预期必须匹配；任意 2xx 不能掩盖缺失的 402 挑战或其他预期状态。
   const matchesExpectedStatus = target.expectedStatus === undefined || target.expectedStatus === simulatedStatusCode;
+  assertValidHttpStatus(simulatedStatusCode, 'Simulated status');
+  if (target.expectedStatus !== undefined) assertValidHttpStatus(target.expectedStatus, 'Expected status');
 
   let status: EndpointProbeResult['status'] = 'unreachable';
   if (matchesExpectedStatus && (isExpected402 || isSuccess200)) {

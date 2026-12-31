@@ -142,7 +142,8 @@ export function routeComputeRequest(
   request: ComputeRoutingRequest,
   tierSpecs: Record<ComputeTier, TierSpecification> = DEFAULT_TIER_SPECIFICATIONS
 ): RoutingDecision {
-  if (request.maxBudgetUnits <= 0n) {
+  // JSON-deserialized requests can carry a string or number budget instead of bigint.
+  if (typeof request.maxBudgetUnits !== 'bigint' || request.maxBudgetUnits <= 0n) {
     return {
       requestId: request.requestId,
       isRoutable: false,
@@ -151,7 +152,7 @@ export function routeComputeRequest(
       tokenCostUnits: 0n,
       estimatedLatencyMs: 0,
       fallbackTriggered: false,
-      rejectionReason: 'Maximum budget must be strictly positive',
+      rejectionReason: 'Maximum budget must be a positive bigint',
     };
   }
 
@@ -169,7 +170,7 @@ export function routeComputeRequest(
     };
   }
 
-  if (request.network === 'eip155:2366') {
+  if (request.network !== undefined && request.network !== 'eip155:2368') {
     return {
       requestId: request.requestId,
       isRoutable: false,
@@ -178,7 +179,9 @@ export function routeComputeRequest(
       tokenCostUnits: 0n,
       estimatedLatencyMs: 0,
       fallbackTriggered: false,
-      rejectionReason: 'Mainnet USDC.e pricing requires a separate six-decimal tier table',
+      rejectionReason: request.network === 'eip155:2366'
+        ? 'Mainnet USDC.e pricing requires a separate six-decimal tier table'
+        : `Unsupported compute pricing network: ${String(request.network)}`,
     };
   }
 
@@ -213,6 +216,20 @@ export function routeComputeRequest(
       estimatedLatencyMs: 0,
       fallbackTriggered: false,
       rejectionReason: 'No compute tiers support required reasoning capabilities',
+    };
+  }
+
+  if (request.preferredTier !== undefined &&
+      (typeof request.preferredTier !== 'string' || !Object.hasOwn(tierSpecs, request.preferredTier))) {
+    return {
+      requestId: request.requestId,
+      isRoutable: false,
+      estimatedCostUnits: 0n,
+      baseCostUnits: 0n,
+      tokenCostUnits: 0n,
+      estimatedLatencyMs: 0,
+      fallbackTriggered: false,
+      rejectionReason: `Unsupported preferred compute tier: ${String(request.preferredTier)}`,
     };
   }
 

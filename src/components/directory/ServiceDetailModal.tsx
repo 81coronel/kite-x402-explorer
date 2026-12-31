@@ -1,9 +1,11 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import type { ServiceManifest, ServiceEndpoint } from '../../types/service.js';
+import { CallEstimate } from './CallEstimate.js';
 import { ExampleRequestDetails } from './ExampleRequestDetails.js';
 import type { ServiceHealthStatus } from '../../types/health.js';
 import { X, Play, AlertTriangle, Activity, RefreshCw, CheckCircle2, ShieldCheck } from 'lucide-react';
 import { CodeSnippetGenerator } from '../common/CodeSnippetGenerator.js';
+import { currentLatency } from '../../lib/health-evidence.js';
 import { StatusBadge } from '../common/StatusBadge.js';
 import { KITE_CHAINS } from '../../types/kite.js';
 import { usdToAtomicUnits } from '../../lib/price-units.js';
@@ -27,6 +29,7 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
   const [probing, setProbing] = useState(false);
 
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const isOpen = service !== null;
 
@@ -35,6 +38,7 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
     if (!isOpen || !dialog) return;
     // 原生模态隔离背景并管理Tab焦点；清理也覆盖StrictMode重挂载。
     dialog.showModal();
+    closeButtonRef.current?.focus({ preventScroll: true });
     return () => dialog.close();
   }, [isOpen]);
 
@@ -49,7 +53,8 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
   const currentEp = service.endpoints[selectedEndpointIndex] || service.endpoints[0];
   const isTestnet = service.network === 'eip155:2368';
   // 未探测的占位值不是观测证据；部分通过时两个检查项分别展示。
-  const observed = Boolean(health && health.status !== 'unprobed');
+  const latency = currentLatency(health);
+  const observed = latency !== null;
   const networkVerified = observed && health?.networkMatched === true;
   const facilitatorVerified = observed && health?.facilitatorReachable === true;
   const unverifiedColor = observed ? 'var(--accent-amber)' : 'var(--text-muted)';
@@ -79,6 +84,18 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
       aria-modal="true"
       aria-labelledby={titleId}
       tabIndex={-1}
+      onKeyDown={(event) => {
+        if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
+        const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+          'button, a[href], input, select, textarea, [tabindex]',
+        )).filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length > 0);
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (event.target === (event.shiftKey ? first : last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
+      }}
       onCancel={(event) => {
         event.preventDefault();
         handleClose();
@@ -98,7 +115,7 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
         color: 'inherit',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: '1.5rem',
+        padding: 'clamp(0.5rem, 5vw - 0.5rem, 1.5rem)',
       }}
       onClick={handleClose}
     >
@@ -110,13 +127,14 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
           maxHeight: '90vh',
           overflowY: 'auto',
           position: 'relative',
-          padding: '2rem',
+          padding: 'clamp(1rem, 5vw, 2rem)',
         }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Close button */}
         <button
           type="button"
+          ref={closeButtonRef}
           aria-label="Close service details"
           onClick={handleClose}
           style={{
@@ -139,8 +157,8 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
         </button>
 
         {/* Modal Title */}
-        <div style={{ marginBottom: '1.5rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.5rem' }}>
+        <div style={{ marginBottom: '1.5rem', overflowWrap: 'anywhere' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', paddingRight: '2rem', marginBottom: '0.5rem' }}>
             <h2 id={titleId} style={{ fontSize: '1.5rem', fontWeight: 700 }}>{service.display_name}</h2>
             <span className={`badge ${service.status === 'live' ? 'badge-purple' : 'badge-cyan'}`}>
               {service.status}
@@ -152,6 +170,21 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
           <p style={{ fontSize: '0.92rem', color: 'var(--text-secondary)', marginTop: '0.5rem', lineHeight: 1.5 }}>
             {service.description}
           </p>
+          {!!service.tags?.length && (
+            <ul aria-label="Search tags" style={{
+              display: 'flex', flexWrap: 'wrap', gap: '0.4rem', listStyle: 'none',
+              margin: '0.65rem 0 0', padding: 0,
+            }}>
+              {service.tags.map((tag, index) => (
+                <li key={`${index}-${tag}`} style={{
+                  color: 'var(--accent-cyan)', background: 'rgba(34, 211, 238, 0.09)',
+                  borderRadius: '1rem', padding: '0.2rem 0.6rem', fontSize: '0.78rem',
+                }}>
+                  {tag}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
 
         {/* Specs Grid */}
@@ -223,10 +256,10 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <Activity size={16} color="var(--accent-cyan)" />
               <span style={{ fontSize: '0.82rem', fontWeight: 700 }}>
-                Live Service Health & Latency Telemetry
+                Service health
               </span>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
               <StatusBadge health={health} />
               {Boolean(onRecheckHealth) && (
                 <button
@@ -241,7 +274,7 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
                     alignItems: 'center',
                     gap: '4px',
                   }}
-                  title="Ping /healthz directly"
+                  title="Request a new health check"
                 >
                   <RefreshCw
                     size={12}
@@ -253,6 +286,12 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
             </div>
           </div>
 
+          <p role="status" style={{ fontSize: '0.8rem', lineHeight: 1.5, color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>
+            {health?.details ?? 'No current check is available.'}
+            {health && health.status !== 'unprobed' && (
+              <> · Last check <time dateTime={health.lastCheckedAt}>{new Date(health.lastCheckedAt).toLocaleString()}</time></>
+            )}
+          </p>
           <div
             style={{
               display: 'grid',
@@ -262,7 +301,7 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
             }}
           >
             <div style={{ background: 'var(--bg-secondary)', padding: '0.5rem 0.75rem', borderRadius: 'var(--radius-sm)' }}>
-              <div style={{ color: 'var(--text-muted)', fontSize: '0.7rem' }}>PROBED ENDPOINT</div>
+              <div style={{ color: 'var(--text-muted)', fontSize: '0.7rem' }}>CHECK TARGET</div>
               <div style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-code)', marginTop: '2px' }}>
                 GET /healthz
               </div>
@@ -286,8 +325,8 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
 
             <div style={{ background: 'var(--bg-secondary)', padding: '0.5rem 0.75rem', borderRadius: 'var(--radius-sm)' }}>
               <div style={{ color: 'var(--text-muted)', fontSize: '0.7rem' }}>ROUNDTRIP LATENCY</div>
-              <div style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: (health?.latencyMs ?? 50) < 300 ? 'var(--accent-emerald)' : 'var(--accent-amber)', marginTop: '2px' }}>
-                {health?.latencyMs ? `${health.latencyMs}ms` : 'Pending test'}
+              <div style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: latency === null ? 'var(--text-muted)' : latency < 300 ? 'var(--accent-emerald)' : 'var(--accent-amber)', marginTop: '2px' }}>
+                {latency === null ? '--' : `${latency}ms`}
               </div>
             </div>
           </div>
@@ -301,10 +340,13 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
             {service.endpoints.map((ep, idx) => (
               <button
-                key={ep.path}
+                key={`${ep.method} ${ep.path}`}
+                aria-pressed={selectedEndpointIndex === idx}
                 onClick={() => setSelectedEndpointIndex(idx)}
                 style={{
                   padding: '0.45rem 0.85rem',
+                  maxWidth: '100%',
+                  overflowWrap: 'anywhere',
                   borderRadius: 'var(--radius-md)',
                   fontFamily: 'var(--font-mono)',
                   fontSize: '0.8rem',
@@ -345,7 +387,7 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
             marginBottom: '1.5rem',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.75rem' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
               <span
                 style={{
@@ -360,12 +402,12 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
               >
                 {currentEp.method}
               </span>
-              <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: '1.05rem' }}>
+              <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, fontSize: '1.05rem', overflowWrap: 'anywhere' }}>
                 {currentEp.path}
               </span>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-              <div style={{ textAlign: 'right' }}>
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem 1rem' }}>
+              <div className="detail-price">
                 <span style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--accent-cyan)' }}>
                   ${currentEp.price_usd}
                 </span>
@@ -390,6 +432,11 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
           <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
             {currentEp.summary}
           </p>
+
+          {KITE_CHAINS[service.network] && (
+            <CallEstimate key={service.name} price={currentEp.price_usd}
+              decimals={KITE_CHAINS[service.network].assetDecimals} />
+          )}
 
           {/* Pitfalls alert if present */}
           {currentEp.pitfalls && currentEp.pitfalls.length > 0 && (

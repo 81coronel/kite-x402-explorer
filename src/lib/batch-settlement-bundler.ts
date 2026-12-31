@@ -60,6 +60,9 @@ export interface ReceiptInclusionProof {
  * Computes deterministic cryptographic hash for an individual x402 payment receipt.
  */
 export function hashReceipt(receipt: BundledReceipt): `0x${string}` {
+  if (!receipt || typeof receipt !== 'object') {
+    throw new Error('Invalid receipt payload');
+  }
   if (!isAddress(receipt.payer, { strict: false })) {
     throw new Error(`Invalid payer address: ${receipt.payer}`);
   }
@@ -69,11 +72,17 @@ export function hashReceipt(receipt: BundledReceipt): `0x${string}` {
   if (!isAddress(receipt.tokenAddress, { strict: false })) {
     throw new Error(`Invalid token contract address: ${receipt.tokenAddress}`);
   }
-  if (receipt.amount <= 0n) {
-    throw new Error(`Payment amount must be strictly positive, received ${receipt.amount.toString()}`);
+  if (typeof receipt.amount !== 'bigint' || receipt.amount <= 0n) {
+    throw new Error(`Payment amount must be strictly positive, received ${String(receipt.amount)}`);
   }
-  if (!receipt.nonce || !receipt.nonce.startsWith('0x')) {
-    throw new Error(`Invalid receipt nonce format: ${receipt.nonce}`);
+  if (typeof receipt.nonce !== 'string' || !receipt.nonce.startsWith('0x') || receipt.nonce.length < 3) {
+    throw new Error(`Invalid receipt nonce format: ${String(receipt.nonce)}`);
+  }
+  if (typeof receipt.signature !== 'string' || !receipt.signature.startsWith('0x') || receipt.signature.length < 3) {
+    throw new Error(`Invalid receipt signature format: ${String(receipt.signature)}`);
+  }
+  if (!Number.isSafeInteger(receipt.timestamp) || receipt.timestamp < 0) {
+    throw new Error(`Invalid receipt timestamp: ${String(receipt.timestamp)}`);
   }
 
   // Bind the proof to the receipt identity and the authorization supplied by its issuer.
@@ -95,7 +104,9 @@ export function hashReceipt(receipt: BundledReceipt): `0x${string}` {
  * Combines two 32-byte hashes into a parent Merkle node with lexicographical ordering.
  */
 export function combineMerklePair(a: `0x${string}`, b: `0x${string}`): `0x${string}` {
-  const [first, second] = a.toLowerCase() < b.toLowerCase() ? [a, b] : [b, a];
+  const left = a.toLowerCase();
+  const right = b.toLowerCase();
+  const [first, second] = left < right ? [left, right] : [right, left];
   return keccak256(stringToHex(`${first}:${second}`));
 }
 
@@ -107,7 +118,7 @@ export function computeReceiptMerkleRoot(receiptHashes: `0x${string}`[]): `0x${s
     throw new Error('Cannot compute Merkle root of an empty receipt list');
   }
 
-  let layer = [...receiptHashes];
+  let layer = receiptHashes.map((hash) => hash.toLowerCase() as `0x${string}`);
   while (layer.length > 1) {
     const nextLayer: `0x${string}`[] = [];
     for (let i = 0; i < layer.length; i += 2) {
@@ -126,11 +137,19 @@ export function computeReceiptMerkleRoot(receiptHashes: `0x${string}`[]): `0x${s
 
 /**
  * Calculates net debit/credit balance for each participating agent across all receipts.
+ * Every receipt must settle in the same token: raw atomic amounts of different tokens
+ * cannot be netted against each other.
  */
 export function calculateNetBalances(receipts: BundledReceipt[]): Map<string, NetBalanceSummary> {
   const summaries = new Map<string, NetBalanceSummary>();
+  let tokenAddress: string | undefined;
 
   for (const receipt of receipts) {
+    if (tokenAddress === undefined) {
+      tokenAddress = receipt.tokenAddress.toLowerCase();
+    } else if (receipt.tokenAddress.toLowerCase() !== tokenAddress) {
+      throw new Error('All receipts must use the same token address to net balances');
+    }
     const payerKey = receipt.payer.toLowerCase();
     const recipientKey = receipt.recipient.toLowerCase();
 
@@ -225,6 +244,15 @@ export function computeAmortizedGasSavings(
   baseTxGas: bigint = 21000n,
   perTransferGas: bigint = 65000n
 ): GasSavingsEstimate {
+  // Reject malformed inputs instead of returning negative gas estimates or throwing from BigInt().
+  if (!Number.isSafeInteger(receiptCount) || receiptCount < 0 ||
+      !Number.isSafeInteger(netTransferCount) || netTransferCount < 0) {
+    throw new RangeError('Receipt and net transfer counts must be non-negative safe integers');
+  }
+  if (typeof baseTxGas !== 'bigint' || baseTxGas < 0n ||
+      typeof perTransferGas !== 'bigint' || perTransferGas < 0n) {
+    throw new RangeError('Gas parameters must be non-negative bigints');
+  }
   // Individual execution: each receipt requires a distinct standard on-chain transfer
   const individualTxEstimatedGas = BigInt(receiptCount) * (baseTxGas + perTransferGas);
 
@@ -281,10 +309,20 @@ export function createSettlementBundle(params: {
   }
 
   const seenNonces = new Set<string>();
+  const seenReceiptIds = new Set<string>();
   let totalVolume = 0n;
   const receiptHashes: `0x${string}`[] = [];
 
   for (const receipt of receipts) {
+    // Proof lookup is by receiptId, so a blank or repeated id makes inclusion proofs ambiguous.
+    if (typeof receipt.receiptId !== 'string' || receipt.receiptId.trim() === '') {
+      throw new Error(`Invalid receipt ID: ${receipt.receiptId}`);
+    }
+    if (seenReceiptIds.has(receipt.receiptId)) {
+      throw new Error(`Duplicate receipt ID detected within bundle: ${receipt.receiptId}`);
+    }
+    seenReceiptIds.add(receipt.receiptId);
+
     if (receipt.tokenAddress.toLowerCase() !== tokenAddress.toLowerCase()) {
       throw new Error(
         `Token mismatch: receipt ${receipt.receiptId} has token ${receipt.tokenAddress}, expected ${tokenAddress}`
@@ -298,7 +336,8 @@ export function createSettlementBundle(params: {
     seenNonces.add(nonceKey);
 
     const hash = hashReceipt(receipt);
-    if (!verifyReceiptAuthorization({ ...receipt })) {
+    // 同步授权验证器必须明确返回 true；Promise 等真值不能批准票据。
+    if (verifyReceiptAuthorization({ ...receipt }) !== true) {
       throw new Error(`Receipt authorization rejected: ${receipt.receiptId}`);
     }
     receiptHashes.push(hash);
@@ -393,15 +432,33 @@ export function verifyReceiptInclusionProof(
   try {
     // 导入的数据不受静态类型约束；整个验证边界统一拒绝畸形数据，不能向调用方抛异常。
     const isHash = (value: unknown): value is `0x${string}` => typeof value === 'string' && /^0x[0-9a-f]{64}$/i.test(value);
-    if (!proof || typeof proof !== 'object' || !isHash(expectedRoot) || !isHash(proof.merkleRoot) ||
-      !isHash(proof.receiptHash) || proof.merkleRoot.toLowerCase() !== expectedRoot.toLowerCase() ||
-      !Array.isArray(proof.auditPath) || !proof.auditPath.every(isHash)) {
+    if (
+      !proof ||
+      typeof proof !== 'object' ||
+      !proof.receipt ||
+      typeof proof.receipt !== 'object' ||
+      typeof proof.receiptId !== 'string' ||
+      proof.receiptId.trim() === '' ||
+      !isHash(expectedRoot) ||
+      !isHash(proof.merkleRoot) ||
+      !isHash(proof.receiptHash) ||
+      proof.merkleRoot.toLowerCase() !== expectedRoot.toLowerCase() ||
+      !Array.isArray(proof.auditPath) ||
+      proof.auditPath.length > 256 ||
+      !proof.auditPath.every(isHash) ||
+      !Number.isSafeInteger(proof.leafIndex) ||
+      proof.leafIndex < 0 ||
+      (proof.auditPath.length < 53 && proof.leafIndex >= 2 ** proof.auditPath.length)
+    ) {
       return false;
     }
-    if (proof.receipt.receiptId !== proof.receiptId || hashReceipt(proof.receipt).toLowerCase() !== proof.receiptHash.toLowerCase()) {
+    if (
+      proof.receipt.receiptId !== proof.receiptId ||
+      hashReceipt(proof.receipt).toLowerCase() !== proof.receiptHash.toLowerCase()
+    ) {
       return false;
     }
-    let current = proof.receiptHash;
+    let current = proof.receiptHash.toLowerCase() as `0x${string}`;
     for (const sibling of proof.auditPath) {
       current = combineMerklePair(current, sibling);
     }
@@ -421,23 +478,34 @@ export function executeSettlementBundle(
   settledNonceRegistry: Set<string>,
   confirmOnChainSettlement: (bundle: SettlementBundle, txHash: `0x${string}`) => boolean
 ): { settledBundle: SettlementBundle; newlySettledNonces: string[] } {
-  if (bundle.status !== 'pending') {
-    throw new Error(`Cannot settle bundle ${bundle.bundleId} with current status: ${bundle.status}`);
+  // Fix the bundle contents before validation or callbacks can observe them.
+  const snapshot = structuredClone(bundle);
+  if (snapshot.status !== 'pending') {
+    throw new Error(`Cannot settle bundle ${snapshot.bundleId} with current status: ${snapshot.status}`);
   }
-  if (!txHash || !txHash.startsWith('0x') || txHash.length !== 66) {
+  if (
+    typeof txHash !== 'string' ||
+    !/^0x[0-9a-fA-F]{64}$/.test(txHash) ||
+    /^0x0{64}$/i.test(txHash)
+  ) {
     throw new Error(`Invalid settlement transaction hash: ${txHash}`);
   }
-  if (typeof confirmOnChainSettlement !== 'function' || !confirmOnChainSettlement(bundle, txHash)) {
+  if (typeof confirmOnChainSettlement !== 'function') {
     throw new Error('Trusted on-chain settlement confirmation is required');
   }
-  if (computeReceiptMerkleRoot(bundle.receipts.map(hashReceipt)).toLowerCase() !== bundle.merkleRoot.toLowerCase()) {
+  if (computeReceiptMerkleRoot(snapshot.receipts.map(hashReceipt)).toLowerCase() !== snapshot.merkleRoot.toLowerCase()) {
     throw new Error('Settlement bundle receipts do not match its Merkle root');
   }
 
   const newlySettledNonces: string[] = [];
+  const seenNonces = new Set<string>();
 
-  for (const receipt of bundle.receipts) {
+  for (const receipt of snapshot.receipts) {
     const scopedKey = `${receipt.payer.toLowerCase()}:${receipt.tokenAddress.toLowerCase()}:${receipt.nonce.toLowerCase()}`;
+    if (seenNonces.has(scopedKey)) {
+      throw new Error(`Duplicate nonce detected within bundle: ${receipt.nonce} for ${receipt.payer}`);
+    }
+    seenNonces.add(scopedKey);
     if (settledNonceRegistry.has(scopedKey)) {
       throw new Error(
         `Settlement replay detected: nonce ${receipt.nonce} already finalized on-chain for payer ${receipt.payer}`
@@ -446,8 +514,12 @@ export function executeSettlementBundle(
     newlySettledNonces.push(scopedKey);
   }
 
+  if (confirmOnChainSettlement(structuredClone(snapshot), txHash) !== true) {
+    throw new Error('Trusted on-chain settlement confirmation is required');
+  }
+
   const settledBundle: SettlementBundle = {
-    ...bundle,
+    ...snapshot,
     status: 'settled',
     settlementTxHash: txHash,
     settledAt: Date.now(),
