@@ -60,7 +60,7 @@ test('demo signs the local HTTP 402 challenge and exports a simulated response',
   await signDemoChallenge(page);
   const [response] = await Promise.all([
     page.waitForResponse((candidate) => isDemoResponse(candidate, 200)),
-    page.getByRole('button', { name: '3. Settle & Execute' }).click(),
+    page.getByRole('button', { name: '3. Run Simulation' }).click(),
   ]);
   const header = await response.request().headerValue('payment-signature');
   expect(Boolean(header)).toBe(true);
@@ -70,6 +70,9 @@ test('demo signs the local HTTP 402 challenge and exports a simulated response',
     expect(pageContent.includes(secret)).toBe(false);
   }
   await expect(page.getByText('Signature hidden', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Simulation complete ✓' })).toBeDisabled();
+  await expect(page.getByText('Simulation only', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Settled on-chain|Awaiting relay/i)).toHaveCount(0);
   expect(await response.headerValue('payment-response')).toBeNull();
   const body = await response.json();
   expect(body.settlement).toMatchObject({ simulated: true, settledOnChain: false });
@@ -95,8 +98,10 @@ test('demo upstream failure exports a simulation without transaction evidence', 
     has: page.getByRole('option', { name: 'Upstream 502 (No Settle Guard)' }),
   }).selectOption('upstream-502');
   await signDemoChallenge(page);
-  await page.getByRole('button', { name: '3. Settle & Execute' }).click();
+  await page.getByRole('button', { name: '3. Run Simulation' }).click();
   await expect(page.getByText('HTTP 502 Error', { exact: true })).toBeVisible();
+  await expect(page.getByText('Simulation only', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Upstream 200 OK|Facilitator Settlement/)).toHaveCount(0);
 
   const receipt = await exportPlaygroundReceipt(page);
   expect(receipt.service.responseStatus).toBe(502);
@@ -191,7 +196,7 @@ test('a blocked proof write warns separately from the current demo response', as
   }, key);
   const warning = page.getByRole('alert').filter({ hasText: 'Proof not saved' });
   const reset = page.getByRole('button', { name: 'Reset Flow' });
-  const send = page.getByRole('button', { name: '3. Settle & Execute' });
+  const send = page.getByRole('button', { name: '3. Run Simulation' });
   const scenario = page.getByRole('combobox').filter({ has: page.getByRole('option', { name: 'Expired Signature Rejection' }) });
   for (const [mode, status] of [
     ['none', 'HTTP 200 OK'], ['fallback', 'HTTP 200 OK'],
@@ -244,7 +249,7 @@ test('the inspector hides a demo response that echoes the signed request', async
     expect(Boolean(header)).toBe(true);
     await route.fulfill({ json: { echo: header, note: 'echo-fixture' } });
   });
-  await page.getByRole('button', { name: '3. Settle & Execute' }).click();
+  await page.getByRole('button', { name: '3. Run Simulation' }).click();
   await expect(page.getByText('HTTP 200 OK', { exact: true })).toBeVisible();
   await expect(page.getByText(/Response hidden because it contains signing data/)).toBeVisible();
   expect(await page.content()).not.toContain('echo-fixture');
@@ -267,13 +272,18 @@ test('invalid server challenges keep signing disabled and allow a fresh demo req
       }
       await route.fulfill({ status: invalid === 'status' ? 200 : 402, headers, body: '{}' });
     }, { times: 1 });
-    await send.click();
+    await send.press('Enter');
     await expect(alert).toBeVisible();
+    await expect(alert).toContainText(invalid === 'scheme' ? 'Unsupported payment scheme'
+      : invalid === 'missing' ? 'PAYMENT-REQUIRED' : 'received HTTP 200');
+    await expect(send).toHaveAccessibleDescription(/retry step 1/);
+    await expect(send).toBeFocused();
     await expect(sign).toBeDisabled();
     await expect(send).toBeEnabled();
   }
-  await send.click();
+  await page.keyboard.press('Space');
   await expect(alert).toBeHidden();
+  await expect(send).not.toHaveAttribute('aria-describedby', /.+/);
   await expect(sign).toBeEnabled();
 });
 
@@ -319,7 +329,7 @@ test('an expired offer cannot advance and an offline retry signs only for its re
   await startPlayground(page);
   const send = page.getByRole('button', { name: '1. Send Call (No Auth)' });
   const sign = page.getByRole('button', { name: '2. Sign Authorization' });
-  const execute = page.getByRole('button', { name: '3. Settle & Execute' });
+  const execute = page.getByRole('button', { name: '3. Run Simulation' });
   await send.click();
   await expect(sign).toBeEnabled();
   await page.clock.setFixedTime(start + 60_000);
@@ -374,7 +384,7 @@ test('a signed demo cannot send an expired authorization', async ({ page }) => {
   await page.clock.setFixedTime(start);
   await startPlayground(page);
   await signDemoChallenge(page);
-  const execute = page.getByRole('button', { name: '3. Settle & Execute' });
+  const execute = page.getByRole('button', { name: '3. Run Simulation' });
   await expect(execute).toBeEnabled();
   await page.clock.setFixedTime(start + 60_000);
   await execute.click();
@@ -386,7 +396,7 @@ test('a signed demo cannot send an expired authorization', async ({ page }) => {
 test('a signed demo stays on the selected endpoint even if the server redirects', async ({ page }) => {
   await startPlayground(page);
   await signDemoChallenge(page);
-  const execute = page.getByRole('button', { name: '3. Settle & Execute' });
+  const execute = page.getByRole('button', { name: '3. Run Simulation' });
   await expect(execute).toBeEnabled();
   const redirects: string[] = [];
   page.on('request', request => {

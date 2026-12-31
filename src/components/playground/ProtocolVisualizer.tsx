@@ -53,7 +53,8 @@ export const ProtocolVisualizer: React.FC<ProtocolVisualizerProps> = ({
   latencyBreakdown,
 }) => {
   const chainConfig = KITE_CHAINS[network] || KITE_CHAINS['eip155:2368'];
-  const isSettled = responseStatus !== null && responseStatus >= 200 && responseStatus < 300 && Boolean(txHash);
+  const reportsSettlement = responseStatus !== null && responseStatus >= 200 && responseStatus < 300 && Boolean(txHash);
+  const hasDemoResult = !txHash && step === 3 && responseStatus !== null && responseStatus !== 402;
   const [copied, setCopied] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
 
@@ -70,7 +71,7 @@ export const ProtocolVisualizer: React.FC<ProtocolVisualizerProps> = ({
     ...proofTokenFields(challengePayload?.accepts[0]?.amount ?? '0', chainConfig),
     payerAddress: auth?.from || payerAddress,
     payToAddress: auth?.to || '0x0000000000000000000000000000000000000000',
-    status: isSettled ? 'settled' : 'simulated',
+    status: reportsSettlement ? 'settled' : 'simulated',
     txHash: txHash || undefined,
     eip3009Details: auth,
     responseStatus: responseStatus || 200,
@@ -117,8 +118,9 @@ export const ProtocolVisualizer: React.FC<ProtocolVisualizerProps> = ({
               <FileCheck size={13} /> View Audit Logs
             </button>
           )}
-          <span className={`badge ${isSettled ? 'badge-emerald' : step > 1 ? 'badge-cyan' : 'badge-amber'}`}>
-            {isSettled ? 'Settled on-chain' : step === 3 ? 'Awaiting Settle' : step === 2 ? '402 Captured' : 'Ready'}
+          <span className={`badge ${reportsSettlement ? 'badge-emerald' : step > 1 ? 'badge-cyan' : 'badge-amber'}`}>
+            {reportsSettlement ? 'Settlement reported' : hasDemoResult ? 'Simulation only'
+              : step === 3 ? 'Ready to simulate' : step === 2 ? '402 Captured' : 'Ready'}
           </span>
         </div>
       </div>
@@ -181,24 +183,24 @@ export const ProtocolVisualizer: React.FC<ProtocolVisualizerProps> = ({
         {/* Phase 3: Facilitator Settlement */}
         <div
           style={{
-            background: isSettled ? 'rgba(16, 185, 129, 0.08)' : 'var(--bg-secondary)',
-            border: isSettled ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid var(--border-glass)',
+            background: reportsSettlement ? 'rgba(16, 185, 129, 0.08)' : 'var(--bg-secondary)',
+            border: reportsSettlement ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid var(--border-glass)',
             borderRadius: 'var(--radius-md)',
             padding: '1rem',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
-            <span style={{ fontSize: '0.72rem', color: isSettled ? 'var(--accent-emerald)' : 'var(--accent-cyan)', fontWeight: 700 }}>
+            <span style={{ fontSize: '0.72rem', color: reportsSettlement ? 'var(--accent-emerald)' : 'var(--accent-cyan)', fontWeight: 700 }}>
               PHASE 3
             </span>
-            {isSettled && <CheckCircle2 size={14} color="var(--accent-emerald)" />}
+            {reportsSettlement && <CheckCircle2 size={14} color="var(--accent-emerald)" />}
           </div>
           <div style={{ fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.25rem' }}>Facilitator Verify</div>
           <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-            {isSettled ? (
-              <span style={{ color: 'var(--accent-emerald)' }}>Settled On-Chain</span>
+            {reportsSettlement ? (
+              <span>Reported by the service. Verify independently.</span>
             ) : (
-              'Awaiting relay...'
+              txHash ? 'Transaction hash supplied. Verify independently.' : 'No facilitator call in the demo.'
             )}
           </div>
         </div>
@@ -206,21 +208,21 @@ export const ProtocolVisualizer: React.FC<ProtocolVisualizerProps> = ({
         {/* Phase 4: API Response */}
         <div
           style={{
-            background: isSettled ? 'rgba(16, 185, 129, 0.08)' : 'var(--bg-secondary)',
-            border: isSettled ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid var(--border-glass)',
+            background: reportsSettlement ? 'rgba(16, 185, 129, 0.08)' : 'var(--bg-secondary)',
+            border: reportsSettlement ? '1px solid rgba(16, 185, 129, 0.3)' : '1px solid var(--border-glass)',
             borderRadius: 'var(--radius-md)',
             padding: '1rem',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
-            <span style={{ fontSize: '0.72rem', color: isSettled ? 'var(--accent-emerald)' : 'var(--accent-cyan)', fontWeight: 700 }}>
+            <span style={{ fontSize: '0.72rem', color: reportsSettlement ? 'var(--accent-emerald)' : 'var(--accent-cyan)', fontWeight: 700 }}>
               PHASE 4
             </span>
-            {isSettled && <CheckCircle2 size={14} color="var(--accent-emerald)" />}
+            {reportsSettlement && <CheckCircle2 size={14} color="var(--accent-emerald)" />}
           </div>
-          <div style={{ fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.25rem' }}>Upstream 200 OK</div>
+          <div style={{ fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.25rem' }}>{txHash ? 'Reported response' : 'Mock response'}</div>
           <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-            {responseStatus ? (
+            {responseStatus && (txHash || hasDemoResult) ? (
               <span style={{ color: responseStatus === 200 ? 'var(--accent-emerald)' : 'var(--accent-rose)' }}>
                 Status {responseStatus}
                 {latencyBreakdown?.totalMs && ` (${latencyBreakdown.totalMs}ms)`}
@@ -256,7 +258,7 @@ export const ProtocolVisualizer: React.FC<ProtocolVisualizerProps> = ({
           <span>•</span>
           <span>EIP-3009 Signing: <strong style={{ color: 'var(--accent-purple)' }}>{latencyBreakdown.signMs ?? 0}ms</strong></span>
           <span>•</span>
-          <span>Facilitator Settlement: <strong style={{ color: 'var(--accent-emerald)' }}>{latencyBreakdown.settleMs ?? 0}ms</strong></span>
+          <span>{txHash ? 'Request duration' : 'Simulation duration'} <strong style={{ color: 'var(--accent-emerald)' }}>{latencyBreakdown.settleMs ?? 0}ms</strong></span>
           <span>•</span>
           <span>Total Roundtrip: <strong style={{ color: 'var(--accent-cyan)' }}>{latencyBreakdown.totalMs}ms</strong></span>
         </div>
@@ -316,7 +318,7 @@ export const ProtocolVisualizer: React.FC<ProtocolVisualizerProps> = ({
             <CheckCircle2 size={18} color="var(--accent-emerald)" />
             <div>
               <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                Settlement Reported
+                {reportsSettlement ? 'Settlement Reported' : 'Transaction Hash Reported'}
               </div>
               <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}>
                 Tx: {txHash}

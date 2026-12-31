@@ -91,7 +91,7 @@ async (page) => {
     });
   const execute = () =>
     page.getByRole('button', {
-      name: /^(3\. Settle & Execute|Settling\.\.\.|Settled)/,
+      name: /^(3\. Run Simulation|Simulating\.\.\.|Simulation complete)/,
     });
   const proofs = () =>
     page.evaluate(() =>
@@ -240,7 +240,7 @@ async (page) => {
     await sign().click();
     await page.waitForFunction(() =>
       [...document.querySelectorAll('button')].some(
-        (b) => b.textContent.includes('3. Settle & Execute') && !b.disabled,
+        (b) => b.textContent.includes('3. Run Simulation') && !b.disabled,
       ),
     );
   };

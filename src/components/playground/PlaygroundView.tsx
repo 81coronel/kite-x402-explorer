@@ -89,6 +89,14 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
   const [errorMode, setErrorMode] = useState<'none' | 'upstream-502' | 'expired-sig'>('none');
   const [auditVerdict, setAuditVerdict] = useState<SecurityAuditVerdict | null>(null);
   const [challengeError, setChallengeError] = useState<string | null>(null);
+  const requestButton = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    // A disabled action can lose keyboard focus while its request is pending.
+    if (challengeError && !loading && document.activeElement === document.body) {
+      requestButton.current?.focus();
+    }
+  }, [challengeError, loading]);
 
   const handleServiceChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const found = services.find((s) => s.name === e.target.value);
@@ -248,7 +256,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
     } catch {
       if (isCurrent()) {
         const terms = checkDemoOffer(offer, currentService, currentEndpoint);
-        rejectOffer('error' in terms ? terms.error : 'Demo signing failed. Request a fresh challenge.');
+        rejectOffer('error' in terms ? terms.error : 'Demo signing failed.');
       }
     } finally {
       if (isCurrent()) {
@@ -259,7 +267,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
     }
   };
 
-  // Step 3: Settle with PAYMENT-SIGNATURE and retrieve 200 OK (with failure protection handling)
+  // Step 3 runs the mock request and records the outcome of the simulation.
   const handleSendPaidRequest = async () => {
     const signed = signedRequest.current;
     if (!signed || !auth || !offer) return;
@@ -379,7 +387,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
         },
       });
       if (res.type === 'opaqueredirect') {
-        if (isCurrent()) rejectOffer('The demo endpoint redirected. Request a fresh challenge.');
+        if (isCurrent()) rejectOffer('The demo endpoint redirected.');
         return;
       }
 
@@ -638,10 +646,12 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
           </div>
           <h4 style={{ fontSize: '0.98rem', fontWeight: 700, marginBottom: '0.35rem' }}>Trigger Initial Call</h4>
           <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
-            Request the endpoint without payment header. Upstream wrapper intercepts and answers HTTP 402.
+            Request an HTTP 402 challenge. The demo checks the network, token, recipient, price and expiry before signing.
           </p>
           <button
             className="btn btn-primary"
+            ref={requestButton}
+            aria-describedby={challengeError ? `${selectorId}-rejection` : undefined}
             onClick={handleTriggerInitialRequest}
             disabled={step !== 1 || loading}
             style={{ width: '100%', fontSize: '0.82rem' }}
@@ -649,8 +659,8 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
             {loading && step === 1 ? 'Calling...' : '1. Send Call (No Auth)'}
           </button>
           {challengeError && (
-            <p role="alert" style={{ color: 'var(--accent-rose)', fontSize: '0.85rem' }}>
-              Challenge rejected. {challengeError}
+            <p id={`${selectorId}-rejection`} role="alert" style={{ color: 'var(--accent-rose)', fontSize: '0.85rem' }}>
+              Challenge rejected. {challengeError} Check the selected endpoint and retry step 1 for a fresh challenge.
             </p>
           )}
         </div>
@@ -671,7 +681,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
           </div>
           <h4 style={{ fontSize: '0.98rem', fontWeight: 700, marginBottom: '0.35rem' }}>Sign EIP-3009</h4>
           <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
-            Decode PAYMENT-REQUIRED, construct EIP-712 typed data and sign TransferWithAuthorization with your Agent wallet.
+            Sign the validated offer with a temporary sandbox key. This demo cannot spend funds from your wallet.
           </p>
           <button
             className="btn btn-secondary"
@@ -707,7 +717,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
           </div>
           <h4 style={{ fontSize: '0.98rem', fontWeight: 700, marginBottom: '0.35rem' }}>Send Mock Request</h4>
           <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
-            Attach the simulated PAYMENT-SIGNATURE to the local mock endpoint and inspect its response.
+            Run the mock request. Its HTTP status describes the simulation only. No payment is sent on-chain.
           </p>
           <button
             className="btn btn-primary"
@@ -719,7 +729,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
               background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
             }}
           >
-            {loading && step === 3 ? 'Settling...' : responseStatus === 200 ? 'Settled ✓' : '3. Settle & Execute'}
+            {loading && step === 3 ? 'Simulating...' : responseStatus === 200 ? 'Simulation complete ✓' : '3. Run Simulation'}
           </button>
         </div>
       </div>

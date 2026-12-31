@@ -25,8 +25,8 @@ for (const [label, slug, price] of [
     await expect(page.getByText(/Challenge rejected/)).toHaveCount(0);
     await expect(page.getByText(new RegExp(`authorization of \\$${price.replace('.', '\\.')}`))).toBeVisible();
     await page.getByRole('button', { name: '2. Sign Authorization' }).click();
-    await page.getByRole('button', { name: '3. Settle & Execute' }).click();
-    await expect(page.getByRole('button', { name: 'Settled ✓' })).toBeVisible();
+    await page.getByRole('button', { name: '3. Run Simulation' }).click();
+    await expect(page.getByRole('button', { name: 'Simulation complete ✓' })).toBeVisible();
     expect(serverCalls).toEqual([]);
   });
 }

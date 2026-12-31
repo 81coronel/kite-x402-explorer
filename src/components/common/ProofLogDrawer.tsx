@@ -15,6 +15,7 @@ import {
   downloadBatchReceiptsAsCsv,
   copyReceiptJson,
   parseAndValidateReceipt,
+  validateReceiptEvidence,
 } from '../../lib/receipt-exporter.js';
 import {
   X,
@@ -42,7 +43,7 @@ interface ProofLogDrawerProps {
 
 const statusFilters: Record<ProofStatus | 'all', string> = {
   all: 'All',
-  settled: 'Settled',
+  settled: 'Settlement reported',
   simulated: 'Simulated',
   aborted_502: '502 Guarded',
   expired_sig: 'Expired',
@@ -64,6 +65,22 @@ export function proofStatusLabel(status: ProofStatus): string {
   }
 }
 
+function EvidenceScope({ proof }: { proof: PaymentProofRecord }) {
+  // Legacy storage can contain records that predate the import consistency checks.
+  try {
+    switch (validateReceiptEvidence(proof)) {
+      case 'simulation':
+        return <p><strong>Simulation.</strong> This describes a demo attempt. It provides no evidence of a transfer.</p>;
+      case 'reported':
+        return <p><strong>Reported by the receipt.</strong> The explorer has not verified the transaction or balances on-chain.</p>;
+      case 'unverified':
+        return <p><strong>Unverified source.</strong> This record cannot establish whether a payment was attempted or settled on-chain.</p>;
+    }
+  } catch {
+    return <p role="alert">This stored record has inconsistent evidence. Do not rely on it to confirm payment.</p>;
+  }
+}
+
 export const ProofLogDrawer: React.FC<ProofLogDrawerProps> = ({ isOpen, onClose }) => {
   const [proofs, setProofs] = useState<PaymentProofRecord[]>([]);
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -72,7 +89,9 @@ export const ProofLogDrawer: React.FC<ProofLogDrawerProps> = ({ isOpen, onClose 
   const [filterStatus, setFilterStatus] = useState<ProofStatus | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [importStatus, setImportStatus] = useState<{ message: string; invalid: number } | null>(null);
-  const [readFailed, setReadFailed] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const importErrorId = React.useId();
+  const pendingRead = React.useRef<FileReader | null>(null);
   const [deletionError, setDeletionError] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
 
@@ -80,7 +99,7 @@ export const ProofLogDrawer: React.FC<ProofLogDrawerProps> = ({ isOpen, onClose 
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (!importStatus) return;
+    if (!importStatus || importStatus.invalid) return;
     const timer = setTimeout(() => setImportStatus(null), 6000);
     return () => clearTimeout(timer);
   }, [importStatus]);
@@ -91,26 +110,30 @@ export const ProofLogDrawer: React.FC<ProofLogDrawerProps> = ({ isOpen, onClose 
     // Keep the File, but reset the input so selecting it again fires change even after a read error.
     e.currentTarget.value = '';
     setImportStatus(null);
-    setReadFailed(false);
+    setImportError(null);
+    pendingRead.current?.abort();
 
     const reader = new FileReader();
-    reader.onerror = () => setReadFailed(true);
+    pendingRead.current = reader;
+    reader.onloadend = () => {
+      if (pendingRead.current === reader) pendingRead.current = null;
+    };
+    reader.onerror = () => setImportError('Could not read the receipt file. Check that it is accessible and select it again.');
     reader.onload = (event) => {
       try {
         const text = event.target?.result as string;
         const parsed = JSON.parse(text);
         const toImport: PaymentProofRecord[] = [];
-
+        let firstIssue = '';
         const batch = Array.isArray(parsed) ? parsed : parsed?.receipts;
         const isBatch = Array.isArray(batch);
         const items: unknown[] = isBatch ? batch : [parsed];
-        for (const item of items) {
+        for (const [index, item] of items.entries()) {
           const res = parseAndValidateReceipt(item);
           if (res.valid && res.proofRecord) {
             toImport.push(res.proofRecord);
-          } else if (!isBatch) {
-            alert(`Import failed: ${res.errors.join(', ')}`);
-            return;
+          } else if (!firstIssue) {
+            firstIssue = (isBatch ? `Entry ${index + 1}. ` : '') + res.errors[0] + '.';
           }
         }
 
@@ -124,22 +147,25 @@ export const ProofLogDrawer: React.FC<ProofLogDrawerProps> = ({ isOpen, onClose 
             return;
           }
           if (result.error) {
-            alert(result.error);
+            setImportError(result.error);
             return;
           }
           const invalid = items.length - toImport.length;
           // importProofs counts only unique new IDs as added or skipped by retention.
           const duplicates = toImport.length - result.added - result.skipped;
           const messages = [`Imported ${result.added} new proof record${result.added === 1 ? '' : 's'}.`];
-          if (invalid) messages.push(`${invalid} invalid ${invalid === 1 ? 'entry' : 'entries'} skipped.`);
+          if (invalid) messages.push(`${invalid} invalid ${invalid === 1 ? 'entry' : 'entries'} skipped. ${firstIssue}`);
           if (duplicates) messages.push(`${duplicates} duplicate ID${duplicates === 1 ? '' : 's'} skipped.`);
           if (result.skipped) messages.push(`${result.skipped} older record(s) skipped: only the ${MAX_STORED_PROOFS} newest are kept.`);
           setImportStatus({ message: messages.join(' '), invalid });
         } else {
-          alert('No valid x402 payment proof records found in file.');
+          setImportError(`Nothing imported. ${firstIssue || 'The receipt list is empty.'} Check the file and choose Import again.`);
         }
-      } catch (err) {
-        alert('Invalid JSON file format: ' + String(err));
+      } catch (error) {
+        // JSON parser errors may contain fragments of the uploaded file.
+        setImportError(error instanceof SyntaxError
+          ? 'Invalid JSON. Check the file format and choose Import again.'
+          : 'Could not process the receipt. Check the file and choose Import again.');
       }
     };
     reader.readAsText(file);
@@ -164,11 +190,18 @@ export const ProofLogDrawer: React.FC<ProofLogDrawerProps> = ({ isOpen, onClose 
 
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (!isOpen) setDeletionError(null);
+    if (!isOpen) {
+      setDeletionError(null);
+      setImportError(null);
+      setImportStatus(null);
+    }
     if (!isOpen || !dialog) return;
     // 原生模态隔离背景焦点；清理同时覆盖关闭和StrictMode重挂载，不改日志状态。
     dialog.showModal();
-    return () => dialog.close();
+    return () => {
+      pendingRead.current?.abort();
+      dialog.close();
+    };
   }, [isOpen]);
 
   const handleClose = () => {
@@ -331,6 +364,7 @@ export const ProofLogDrawer: React.FC<ProofLogDrawerProps> = ({ isOpen, onClose 
             />
             <button
               className="btn btn-secondary"
+              aria-describedby={importError ? importErrorId : undefined}
               onClick={() => fileInputRef.current?.click()}
               style={{ fontSize: '0.78rem', padding: '0.4rem 0.5rem' }}
               title="Import x402-receipt-v1.json proof file"
@@ -407,9 +441,9 @@ export const ProofLogDrawer: React.FC<ProofLogDrawerProps> = ({ isOpen, onClose 
         >
           {deletionError && <p role="alert" style={{ color: 'var(--accent-rose)' }}>{deletionError}</p>}
           {exportError && <p role="alert" style={{ color: 'var(--accent-rose)' }}>{exportError}</p>}
-          {readFailed && (
-            <p role="alert" style={{ color: 'var(--accent-rose)' }}>
-              Could not read the receipt file. Check that it is accessible and select it again.
+          {importError && (
+            <p id={importErrorId} role="alert" style={{ color: 'var(--accent-rose)' }}>
+              {importError}
             </p>
           )}
           {importStatus && (
@@ -472,7 +506,7 @@ export const ProofLogDrawer: React.FC<ProofLogDrawerProps> = ({ isOpen, onClose 
                 </span>
               </div>
               <div style={{ color: 'var(--text-muted)', fontSize: '0.7rem' }}>
-                Settled: {auditReport.stats.settledCount} | Simulated: {auditReport.stats.simulatedCount} | Payers: {auditReport.stats.uniquePayers}
+                Reported settlements {auditReport.stats.settledCount} | Simulations {auditReport.stats.simulatedCount} | Payers {auditReport.stats.uniquePayers}
               </div>
             </div>
           )}
@@ -716,8 +750,8 @@ export const ProofLogDrawer: React.FC<ProofLogDrawerProps> = ({ isOpen, onClose 
                           gap: '0.75rem',
                         }}
                       >
-                        {/* Guard Note if 502 */}
-                        {proof.status === 'aborted_502' && (
+                        <EvidenceScope proof={proof} />
+                        {proof.status === 'aborted_502' && proof.source !== 'simulation' && (
                           <div
                             style={{
                               display: 'flex',

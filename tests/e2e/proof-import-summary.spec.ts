@@ -36,12 +36,8 @@ test('proof import distinguishes invalid entries, duplicate IDs and older record
 
   await upload(proof);
   await expect(drawer.getByRole('status')).toHaveText('Imported 0 new proof records. 1 duplicate ID skipped.');
-  const failure = page.waitForEvent('dialog').then(async dialog => {
-    await dialog.accept();
-    return dialog.message();
-  });
   await upload([null]);
-  expect(await failure).toContain('No valid x402 payment proof records');
+  await expect(drawer.getByRole('alert')).toContainText('Entry 1. Expected a receipt object');
   await expect(status).toHaveCount(0);
 
   const newer = { ...proof, id: 'newer', timestamp: '2026-12-02T00:00:00Z' };
@@ -69,12 +65,8 @@ test('proof import distinguishes invalid entries, duplicate IDs and older record
     };
   });
   page.once('dialog', dialog => dialog.accept());
-  const blocked = page.waitForEvent('dialog', dialog => dialog.type() === 'alert').then(async dialog => {
-    await dialog.accept();
-    return dialog.message();
-  });
   await upload({ ...proof, id: 'new', timestamp: '2026-12-02T00:00:00Z' });
-  expect(await blocked).toContain('Failed to persist imported proofs');
+  await expect(drawer.getByRole('alert')).toContainText('Failed to persist imported proofs');
   await expect(status).toHaveCount(0);
   expect(await storedIds()).not.toContain('new');
 });
@@ -143,9 +135,62 @@ test('a mixed receipt import preserves provenance and drops contradictory settle
   });
   await expect(drawer.getByRole('status')).toContainText('Imported 3 new proof records');
   await expect(drawer.getByRole('status')).toContainText('1 invalid');
+  await expect(drawer.getByRole('status')).toContainText('Entry 4. Inconsistent settlement evidence');
+  const buttons = drawer.getByRole('button', { name: 'Details for Weather' });
+  for (const [index, message] of ['Unverified source.', 'Simulation.', 'Reported by the receipt.'].entries()) {
+    await buttons.nth(index).press('Enter');
+    await expect(drawer.getByText(message, { exact: true })).toBeVisible();
+    await page.keyboard.press('Space');
+    await expect(drawer.getByText(message, { exact: true })).toHaveCount(0);
+  }
   await page.reload();
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('kite_x402_proof_records_v1')!));
   expect(stored.map(({ id, source }: { id: string; source: string }) => [id, source])).toEqual([
     ['legacy', 'unverified'], ['demo', 'simulation'], ['report', 'reported'],
   ]);
+});
+
+test('keyboard users can correct a rejected file without exposing it or losing focus', async ({ page }) => {
+  await page.route('**/api/probe/**', route => route.abort());
+  await page.goto('/');
+  const opener = page.getByRole('button', { name: /^Proofs/ });
+  await opener.press('Enter');
+  const drawer = page.getByRole('dialog');
+  const upload = drawer.getByRole('button', { name: 'Import', exact: true });
+  const alert = drawer.getByRole('alert');
+  const choose = async (json: string) => {
+    await expect(upload).toBeFocused();
+    const [picker] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')]);
+    await picker.setFiles({ name: 'receipt.json', mimeType: 'application/json', buffer: Buffer.from(json) });
+  };
+  await choose('INVALID_PRIVATE_SIGNATURE_FIXTURE');
+  await expect(alert).toContainText('Invalid JSON');
+  await expect(upload).toHaveAccessibleDescription(/choose Import again/);
+  expect(await page.content()).not.toContain('PRIVATE_SIGNATURE_FIXTURE');
+
+  const address = '0x' + '12'.repeat(20);
+  const receipt = {
+    id: 'reported', timestamp: '2026-12-31T00:00:00Z', serviceName: 'weather', serviceDisplayName: 'Weather',
+    endpointPath: '/weather', httpMethod: 'GET', network: 'eip155:2368', tokenSymbol: 'pieUSD',
+    tokenAddress: address, amountFormatted: '1 pieUSD', amountRaw: '1000000000000000000',
+    payerAddress: address, payToAddress: address, status: 'settled', responseStatus: 200,
+    source: 'reported', txHash: '0x' + 'ab'.repeat(32),
+  };
+  await choose(JSON.stringify({ ...receipt, source: 'simulation' }));
+  await expect(alert).toContainText('cannot report settlement');
+  await expect(drawer.getByRole('button', { name: 'Export All' })).toHaveCount(0);
+  await choose(JSON.stringify(receipt));
+  await expect(alert).toHaveCount(0);
+  await expect(drawer.getByRole('status')).toContainText('Imported 1');
+  await expect(upload).toBeFocused();
+  await expect(upload).not.toHaveAttribute('aria-describedby', /.+/);
+  const details = drawer.getByRole('button', { name: 'Details for Weather' });
+  for (let i = 0; i < 30 && !(await details.evaluate(el => el === document.activeElement)); i++) {
+    await page.keyboard.press('Tab');
+  }
+  await expect(details).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(drawer.getByText(/has not verified the transaction/)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(opener).toBeFocused();
 });
