@@ -51,9 +51,20 @@ export function createMilestoneTask(
 ): TaskEscrowVault {
   if (!isValidEscrowAddress(client)) throw new Error(`Invalid client address: ${String(client)}`);
   if (!isValidEscrowAddress(agentWorker)) throw new Error(`Invalid agent worker address: ${String(agentWorker)}`);
+  if (typeof totalDepositWei !== 'bigint') throw new Error('Escrow deposit must be a bigint');
   if (totalDepositWei <= 0n) throw new Error('Escrow deposit must be positive');
   // 无效时限会使模型的到期比较失效；保持所有既有有限时限和严格到期边界。
   if (!Number.isFinite(durationSeconds)) throw new Error('Milestone duration must be finite');
+  if (!Array.isArray(milestonesConfig) ||
+      milestonesConfig.some((m) => !m || typeof m !== 'object' || Array.isArray(m))) {
+    throw new Error('Milestones must be an array of milestone configuration objects');
+  }
+  if (milestonesConfig.some((m) => typeof m.milestoneId !== 'string' || m.milestoneId.trim().length === 0)) {
+    throw new Error('Each milestone must have a non-empty string milestoneId');
+  }
+  if (milestonesConfig.some((m) => typeof m.title !== 'string')) {
+    throw new Error('Each milestone title must be a string');
+  }
   if (milestonesConfig.some((m) => !Number.isInteger(m.percentageBps) || m.percentageBps <= 0 || m.percentageBps > 10000)) {
     throw new Error('Each milestone allocation must be an integer from 1 to 10000 basis points');
   }
