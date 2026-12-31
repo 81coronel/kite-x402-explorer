@@ -262,6 +262,7 @@ export const App: React.FC = () => {
             selectedEndpoint={playgroundTarget?.endpoint || null}
             onSelectService={(srv) => setPlaygroundTarget({ service: srv })}
             onOpenProofLogs={() => setIsProofDrawerOpen(true)}
+            isBuilderDraft={(srv) => localServices.current.get(srv.name) === srv}
           />
         )}
 

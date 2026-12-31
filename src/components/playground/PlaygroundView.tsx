@@ -18,6 +18,11 @@ interface PlaygroundViewProps {
   selectedEndpoint: ServiceEndpoint | null;
   onSelectService: (srv: ServiceManifest) => void;
   onOpenProofLogs?: () => void;
+  /**
+   * True for a manifest from the builder. The demo server only simulates the
+   * bundled sample services, so a draft is simulated in the browser.
+   */
+  isBuilderDraft?: (service: ServiceManifest) => boolean;
 }
 
 function endpointKey(endpoint: ServiceEndpoint): string {
@@ -48,6 +53,7 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
   selectedEndpoint: initialEndpoint,
   onSelectService,
   onOpenProofLogs,
+  isBuilderDraft,
 }) => {
   const [currentService, setCurrentService] = useState<ServiceManifest>(initialService || services[0]);
   const [currentEndpoint, setCurrentEndpoint] = useState<ServiceEndpoint>(
@@ -155,8 +161,11 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
     const t0 = performance.now();
     try {
       const mockUrl = `/api/mock-x402/${currentService.name}${currentEndpoint.path}`;
+      // The server answers a draft with 404 (or with a bundled service's terms
+      // when the draft reuses its name), so drafts use the browser simulation.
+      const draft = isBuilderDraft?.(currentService) ?? false;
       // Only a failed connection may use the offline demo. Never replace a rejected offer.
-      const res = await fetch(mockUrl, {
+      const res = draft ? null : await fetch(mockUrl, {
         method: currentEndpoint.method,
         redirect: 'manual',
         headers: { Accept: 'application/json' },
@@ -179,7 +188,9 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
       const pending = bindDemoOffer(report.selectedAccept, res ? 'server' : 'fallback', currentService, currentEndpoint);
       const body = res ? await res.json().catch(() => ({})) : {
         error: 'Payment Required',
-        message: `This offline demo requests a simulated authorization of $${currentEndpoint.price_usd}. No on-chain settlement occurs.`,
+        message: draft
+          ? `This builder draft is simulated in your browser and requests a simulated authorization of $${currentEndpoint.price_usd}. No on-chain settlement occurs.`
+          : `This offline demo requests a simulated authorization of $${currentEndpoint.price_usd}. No on-chain settlement occurs.`,
       };
       if (!isCurrent()) return;
       const terms = checkDemoOffer(pending, currentService, currentEndpoint);
@@ -356,6 +367,8 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
 
     // 3. Normal Path
     try {
+      // The demo server cannot settle a builder draft either; use the browser simulation below.
+      if (isBuilderDraft?.(currentService)) throw new Error('Builder draft');
       const mockUrl = `/api/mock-x402/${currentService.name}${currentEndpoint.path}`;
       const res = await fetch(mockUrl, {
         method: currentEndpoint.method,
