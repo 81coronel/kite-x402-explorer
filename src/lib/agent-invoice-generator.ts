@@ -62,12 +62,25 @@ export class AgentInvoiceGenerator {
    * Generates a new micro-invoice for autonomous agent payment.
    */
   public createInvoice(params: CreateInvoiceParams): MicroInvoice {
-    if (!params.items || params.items.length === 0) {
+    if (!params || typeof params !== 'object' || !Array.isArray(params.items) || params.items.length === 0) {
       throw new Error('Invoice must contain at least one line item');
+    }
+    for (const field of ['issuerAgent', 'payerAgent', 'recipientAddress', 'network'] as const) {
+      if (typeof params[field] !== 'string' || params[field].trim().length === 0) {
+        throw new Error(`Invoice ${field} must be a non-empty string`);
+      }
+    }
+    if (params.currencySymbol !== undefined &&
+        (typeof params.currencySymbol !== 'string' || params.currencySymbol.trim().length === 0)) {
+      throw new Error('Invoice currencySymbol must be a non-empty string');
     }
 
     const now = Date.now();
-    const ttlMs = (params.ttlSeconds ?? 3600) * 1000;
+    const ttlSeconds = params.ttlSeconds ?? 3600;
+    if (typeof ttlSeconds !== 'number' || !Number.isFinite(ttlSeconds)) {
+      throw new Error('Invalid invoice lifetime');
+    }
+    const ttlMs = ttlSeconds * 1000;
     const expiresAt = now + ttlMs;
     // 保留有限的历史 TTL 用于已过期记录，但拒绝永不过期的 NaN/Infinity 和失真时间戳。
     if (!Number.isFinite(ttlMs) || !Number.isSafeInteger(expiresAt)) {
@@ -76,10 +89,17 @@ export class AgentInvoiceGenerator {
 
     let subtotalAtomic = 0n;
     const lineItems: InvoiceLineItem[] = params.items.map((item) => {
-      if (item.quantity <= 0) {
-        throw new Error(`Quantity must be greater than zero for item ${item.id}`);
+      if (!item || typeof item !== 'object') {
+        throw new Error('Invoice line item must be an object');
       }
-      if (!Number.isSafeInteger(item.quantity) || item.unitPriceAtomic < 0n) {
+      if (typeof item.id !== 'string' || item.id.trim().length === 0 ||
+          typeof item.description !== 'string') {
+        throw new Error('Invoice line item requires an id and description');
+      }
+      if (typeof item.quantity !== 'number' || !Number.isSafeInteger(item.quantity) || item.quantity <= 0) {
+        throw new Error(`Quantity must be a positive safe integer for item ${item.id}`);
+      }
+      if (typeof item.unitPriceAtomic !== 'bigint' || item.unitPriceAtomic < 0n) {
         throw new Error(`Invalid quantity or unit price for item ${item.id}`);
       }
       const totalAtomic = item.unitPriceAtomic * BigInt(item.quantity);
@@ -94,8 +114,8 @@ export class AgentInvoiceGenerator {
     });
 
     const discountAtomic = params.discountAtomic ?? 0n;
-    if (discountAtomic < 0n || discountAtomic > subtotalAtomic) {
-      throw new Error('Discount cannot exceed subtotal amount');
+    if (typeof discountAtomic !== 'bigint' || discountAtomic < 0n || discountAtomic > subtotalAtomic) {
+      throw new Error('Discount must be a non-negative bigint not exceeding subtotal amount');
     }
     const totalAmountAtomic = subtotalAtomic - discountAtomic;
 
