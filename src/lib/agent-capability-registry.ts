@@ -199,7 +199,8 @@ export class AgentCapabilityRegistry {
       throw new Error('Provider and reputation verification failed');
     }
 
-    const capabilityId = `cap_${provider.slice(2)}_${input.name.toLowerCase().replace(/[^a-z0-9_-]/g, '_')}_${input.version}`;
+    const name = input.name.trim();
+    const capabilityId = `cap_${provider.slice(2)}_${name.toLowerCase().replace(/[^a-z0-9_-]/g, '_')}_${input.version}`;
     if (this.capabilities.has(capabilityId)) {
       throw new Error(`Capability already registered: ${capabilityId}`);
     }
@@ -208,7 +209,7 @@ export class AgentCapabilityRegistry {
     const capability: AgentCapability = {
       capabilityId,
       provider,
-      name: input.name.trim(),
+      name,
       version: input.version,
       category: input.category,
       toolSchema: input.toolSchema,
