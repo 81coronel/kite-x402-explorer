@@ -12,11 +12,12 @@ export function baseUrlRequired(status: ServiceStatus): boolean {
 const LOCAL_NAME = /(?:^|\.)(?:localhost|local|internal|home\.arpa)$/;
 
 // Not reachable from the public internet; the same ranges the explorer's own
-// probe refuses (server/outbound.ts).
+// probe refuses (server/outbound.ts). 192.88.99.0/24 is the deprecated 6to4
+// relay anycast prefix, not a public destination.
 const NON_PUBLIC_V4: [number, number][] = [
   ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
-  ['172.16.0.0', 12], ['192.168.0.0', 16], ['192.0.0.0', 24], ['192.0.2.0', 24], ['198.18.0.0', 15],
-  ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3],
+  ['172.16.0.0', 12], ['192.168.0.0', 16], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24],
+  ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3],
 ].map(([ip, bits]) => [ipv4(ip as string)!, bits as number]);
 
 function ipv4(host: string): number | null {
