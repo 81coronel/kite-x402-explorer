@@ -84,7 +84,14 @@ export async function requestPublic(raw: string, options: OutboundOptions): Prom
     };
     const timer = setTimeout(() => fail(new Error('Outbound request timed out')), options.timeoutMs ?? OUTBOUND_TIMEOUT_MS);
     const resolver = options.resolve ?? lookup;
-    void resolver(url.hostname, {all: true}).then((addresses) => {
+    // URL keeps the enclosing brackets around IPv6 literals, which DNS lookups reject.
+    const literalHost = url.hostname.startsWith('[') && url.hostname.endsWith(']')
+      ? url.hostname.slice(1, -1)
+      : null;
+    const resolved: Promise<{address: string; family: number}[]> = literalHost === null
+      ? resolver(url.hostname, {all: true})
+      : Promise.resolve(isIP(literalHost) === 6 ? [{address: literalHost, family: 6}] : []);
+    void resolved.then((addresses) => {
       if (finished) return;
       if (!addresses.length || addresses.some(({address}) => !isPublicAddress(address))) {
         fail(new Error('Target must resolve only to public addresses')); return;
