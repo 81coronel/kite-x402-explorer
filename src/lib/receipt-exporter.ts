@@ -260,13 +260,14 @@ export function parseAndValidateReceipt(rawJson: unknown): ReceiptValidationResu
     }
     const auth = p.authorization;
     // The exporter uses 0x0 only when there is no authorization to import.
-    // Do not discard a validity window or signature fields on that path.
+    // Do not discard explicit authorization evidence on that path.
     if (auth.nonce === '0x0' && (
+      auth.from !== undefined || auth.to !== undefined || auth.value !== undefined ||
       (auth.validAfter !== undefined && auth.validAfter !== 0) ||
       (auth.validBefore !== undefined && auth.validBefore !== 0) ||
       auth.v !== undefined || auth.r !== undefined || auth.s !== undefined
     )) {
-      return { valid: false, errors: ['Authorization placeholder cannot include a validity window or signature fields'] };
+      return { valid: false, errors: ['Authorization placeholder cannot include authorization claims, a validity window or signature fields'] };
     }
     const legacyResponseStatus = settlement.status === 'aborted_502' ? 502
       : settlement.settled || settlement.status === 'simulated' ? 200 : 400;
@@ -277,7 +278,11 @@ export function parseAndValidateReceipt(rawJson: unknown): ReceiptValidationResu
       payerAddress: p.payer, payToAddress: p.payTo, status: settlement.status, txHash: settlement.txHash,
       responseStatus: s.responseStatus === undefined ? legacyResponseStatus : s.responseStatus,
       ...(auth.nonce !== '0x0' ? { eip3009Details: {
-        from: p.payer, to: p.payTo, value: p.amountRaw, nonce: auth.nonce,
+        // Preserve explicit claims for proofRecordErrors to compare against the payment.
+        from: auth.from === undefined ? p.payer : auth.from,
+        to: auth.to === undefined ? p.payTo : auth.to,
+        value: auth.value === undefined ? p.amountRaw : auth.value,
+        nonce: auth.nonce,
         validAfter: auth.validAfter, validBefore: auth.validBefore,
         v: auth.v, r: auth.r, s: auth.s,
       } } : {}),
