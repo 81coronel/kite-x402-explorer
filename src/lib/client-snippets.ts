@@ -73,6 +73,7 @@ export async function signAuthorization(
 ) {
   if (approved.asset.toLowerCase() !== "${assetAddress.toLowerCase()}" ||
       !isAddress(approved.payTo, { strict: false }) ||
+      approved.payTo.toLowerCase() === "0x0000000000000000000000000000000000000000" ||
       approved.amount <= 0n || approved.amount >= 2n ** 256n) {
     throw new Error('Invalid approved payment terms');
   }
@@ -132,8 +133,11 @@ def probe_service():
 
 # Pass independently approved terms. This helper signs locally and returns the signature.
 def sign_authorization(account, asset, pay_to, amount):
-    if (asset.lower() != "${assetAddress.toLowerCase()}"
+    if (not isinstance(asset, str)
+            or asset.lower() != "${assetAddress.toLowerCase()}"
+            or not isinstance(pay_to, str)
             or not re.fullmatch(r"0x[0-9a-fA-F]{40}", pay_to)
+            or pay_to.lower() == "0x0000000000000000000000000000000000000000"
             or type(amount) is not int or not 0 < amount < 2**256):
         raise ValueError("Invalid approved payment terms")
     typed_data = {
