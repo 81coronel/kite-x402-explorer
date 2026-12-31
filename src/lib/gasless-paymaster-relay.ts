@@ -83,8 +83,8 @@ export function createPaymasterPool(params: {
   if (!isValidAddress(params.sponsor)) {
     throw new Error('sponsor must be a valid non-zero 20-byte hex address');
   }
-  if (params.initialDepositWei <= 0n) {
-    throw new Error('initialDepositWei must be strictly positive');
+  if (typeof params.initialDepositWei !== 'bigint' || params.initialDepositWei <= 0n) {
+    throw new Error('initialDepositWei must be a positive bigint');
   }
   if (verifyFunding?.(structuredClone(params)) !== true) {
     throw new Error('Verified sponsor funding required');
@@ -124,9 +124,12 @@ export function createPaymasterPool(params: {
  * Deposits additional gas funds into an existing sponsorship pool.
  */
 export function depositGasToPool(pool: SponsorshipPool, amountWei: bigint, verifyDeposit?: (pool: SponsorshipPool, amountWei: bigint) => boolean): SponsorshipPool {
+  if (typeof amountWei !== 'bigint' || amountWei <= 0n) {
+    throw new Error('deposit amount must be a positive bigint');
+  }
   pool = structuredClone(pool);
-  if (amountWei <= 0n) {
-    throw new Error('deposit amount must be positive');
+  if (!pool || typeof pool !== 'object' || typeof pool.balanceWei !== 'bigint' || pool.balanceWei < 0n) {
+    throw new Error('Pool balance must be a non-negative bigint');
   }
   if (verifyDeposit?.(structuredClone(pool), amountWei) !== true) {
     throw new Error('Verified gas deposit required');
@@ -153,10 +156,13 @@ export function validateSponsorshipEligibility(
   }
   const agentLower = request.agent.toLowerCase();
   const tokenLower = request.token.toLowerCase();
-  if (request.estimatedGas <= 0n || gasPriceWei <= 0n || request.amount <= 0n) {
-    return { eligible: false, reason: 'gas, gas price, and payment amount must be positive' };
+  if (typeof request.estimatedGas !== 'bigint' || typeof request.amount !== 'bigint' ||
+      typeof gasPriceWei !== 'bigint' ||
+      request.estimatedGas <= 0n || gasPriceWei <= 0n || request.amount <= 0n) {
+    return { eligible: false, reason: 'gas, gas price, and payment amount must be positive bigints' };
   }
-  if (!request.nonce || pool.consumedNonces.has(`${agentLower}:${request.nonce}`)) {
+  if (typeof request.nonce !== 'string' || request.nonce.trim().length === 0 ||
+      pool.consumedNonces.has(`${agentLower}:${request.nonce}`)) {
     return { eligible: false, reason: 'nonce missing or already consumed' };
   }
 
