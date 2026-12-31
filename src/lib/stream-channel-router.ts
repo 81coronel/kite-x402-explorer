@@ -46,8 +46,14 @@ export function openStreamChannel(
   capacityWei: bigint,
   thresholdWei?: bigint
 ): StreamChannelState {
+  if (typeof capacityWei !== 'bigint') {
+    throw new Error('Channel capacity must be a positive bigint');
+  }
   if (capacityWei <= 0n) {
     throw new Error('Channel capacity must be positive');
+  }
+  if (thresholdWei !== undefined && typeof thresholdWei !== 'bigint') {
+    throw new Error('Settlement threshold must be a positive bigint');
   }
   // 1 单位容量时 capacityWei / 2n 会截断为 0，默认阈值至少为 1 才可触发结算。
   const defaultThresholdWei = capacityWei / 2n > 0n ? capacityWei / 2n : 1n;
@@ -76,6 +82,9 @@ export function allocateStreamTicket(
   channel: StreamChannelState,
   chunkCostWei: bigint
 ): { channel: StreamChannelState; ticket: MicroTicket } {
+  if (typeof chunkCostWei !== 'bigint') {
+    throw new Error('Ticket cost must be a positive bigint');
+  }
   if (chunkCostWei <= 0n) {
     throw new Error('Ticket cost must be positive');
   }
@@ -129,6 +138,10 @@ export function allocateStreamTicket(
 
 function hasValidChannelAccounting(channel: StreamChannelState): boolean {
   return (
+    typeof channel.maxChannelCapacityWei === 'bigint' &&
+    typeof channel.settlementThresholdWei === 'bigint' &&
+    typeof channel.settledCumulativeWei === 'bigint' &&
+    typeof channel.totalCumulativeWei === 'bigint' &&
     channel.maxChannelCapacityWei > 0n &&
     channel.settlementThresholdWei > 0n &&
     channel.settlementThresholdWei <= channel.maxChannelCapacityWei &&
