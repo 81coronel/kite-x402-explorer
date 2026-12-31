@@ -37,6 +37,7 @@ export interface BondTierInfo {
 export const MIN_BOND_AMOUNT_WEI = 10_000_000n; // 10 units at 6 decimals (e.g., 10 USDC)
 export const DEFAULT_UNBONDING_COOLDOWN_SECONDS = 7 * 86400; // 7 days
 
+const ZERO_ADDRESS_PATTERN = /^0x0{40}$/i;
 const SLASH_REASONS: readonly SlashReason[] = ['sla_breach', 'invalid_attestation', 'byzantine_disagreement'];
 const EVIDENCE_HASH_PATTERN = /^0x[0-9a-fA-F]{64}$/;
 
@@ -67,7 +68,7 @@ export function createAgentBond(params: {
   const now = params.timestamp ?? Date.now();
   assertBondTimestamp(now);
 
-  if (!isAddress(agentAddress, { strict: false })) {
+  if (!isAddress(agentAddress, { strict: false }) || ZERO_ADDRESS_PATTERN.test(agentAddress)) {
     throw new Error(`Invalid agent address: ${agentAddress}`);
   }
   if (typeof depositWei !== 'bigint') {
@@ -243,7 +244,7 @@ export function slashBond(
   if (bond.status !== 'active' && bond.status !== 'unbonding') {
     throw new Error(`Cannot slash bond with terminal status '${bond.status}'`);
   }
-  if (!isAddress(beneficiary, { strict: false })) {
+  if (!isAddress(beneficiary, { strict: false }) || ZERO_ADDRESS_PATTERN.test(beneficiary)) {
     throw new Error(`Invalid beneficiary address: ${beneficiary}`);
   }
   if (!Number.isInteger(slashBps) || slashBps <= 0 || slashBps > 10000) {
