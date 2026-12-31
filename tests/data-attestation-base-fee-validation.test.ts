@@ -14,17 +14,20 @@ const record: DataAttestationRecord = {
   attestationNonce: `0x${'bb'.repeat(32)}` as Hex,
 };
 
+const invalidBaseFeeInputs: readonly unknown[] = [500, '500', Number.NaN, {}, true];
+
 test('non-bigint base fees are rejected without throwing', () => {
-  for (const baseFeeUnits of [500, '500', Number.NaN, {}, true]) {
+  for (const baseFeeUnits of invalidBaseFeeInputs) {
+    const label = String(baseFeeUnits);
     const result = evaluateDataAttestation(
       record,
-      baseFeeUnits as unknown as bigint,
+      baseFeeUnits as bigint,
       () => true,
     );
-    assert.equal(result.isValid, false, String(baseFeeUnits));
-    assert.equal(result.computedFeeUnits, 0n, String(baseFeeUnits));
-    assert.equal(result.qualityTier, 'unverified', String(baseFeeUnits));
-    assert.match(result.rejectionReason ?? '', /base fee/i, String(baseFeeUnits));
+    assert.equal(result.isValid, false, label);
+    assert.equal(result.computedFeeUnits, 0n, label);
+    assert.equal(result.qualityTier, 'unverified', label);
+    assert.match(result.rejectionReason ?? '', /base fee/i, label);
   }
 });
 
