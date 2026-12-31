@@ -472,8 +472,12 @@ export function processSubscriptionRenewal(
   }
   assertSubscriptionPlan(currentSubscription, currentPlan);
   assertSubscriptionState(currentSubscription, currentPlan);
+  // 迟到的续费不能把已付费账期锚在早已结束的旧截止时间上，否则付款成功时新账期已过期。
+  const nextPeriodStart = paymentSuccess
+    ? Math.max(now, currentSubscription.currentPeriodEnd)
+    : currentSubscription.currentPeriodStart;
   const nextPeriodEnd = paymentSuccess
-    ? billingTime(currentSubscription.currentPeriodEnd + billingTime(currentPlan.periodDurationMs))
+    ? billingTime(nextPeriodStart + billingTime(currentPlan.periodDurationMs))
     : currentSubscription.currentPeriodEnd;
   if (paymentSuccess && currentPlan.periodDurationMs === 0) {
     throw new RangeError('Billing period duration must be positive');
@@ -498,7 +502,7 @@ export function processSubscriptionRenewal(
     const updatedSubscription: SubscriptionRecord = {
       ...currentSubscription,
       status: 'active',
-      currentPeriodStart: currentSubscription.currentPeriodEnd,
+      currentPeriodStart: nextPeriodStart,
       currentPeriodEnd: nextPeriodEnd,
       periodUnitsConsumed: 0,
       periodSpendWei: currentPlan.baseCostWei,
