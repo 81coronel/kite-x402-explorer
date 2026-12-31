@@ -30,3 +30,27 @@ test('snippet copy retains focus and ignores repeated activation during a write'
   await page.evaluate(() => window.dispatchEvent(new Event('finish-copy')));
   await expect(copy).toContainText('Copied');
 });
+
+test('snippet copy does not reclaim focus if the user moves it while the write is pending', async ({ page }) => {
+  await page.route('**/api/probe/**', route => route.abort());
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: () => new Promise<void>(resolve => {
+        window.addEventListener('finish-copy', () => resolve(), { once: true });
+      }),
+    } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Details & Spec' }).first().click();
+  const copy = page.getByTitle('Copy snippet');
+  await copy.press('Enter');
+  await expect(copy).toBeDisabled();
+
+  const other = page.getByRole('button', { name: 'TypeScript' });
+  await other.focus();
+  await expect(other).toBeFocused();
+
+  await page.evaluate(() => window.dispatchEvent(new Event('finish-copy')));
+  await expect(copy).toBeEnabled();
+  await expect(other).toBeFocused();
+});
