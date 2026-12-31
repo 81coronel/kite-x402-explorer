@@ -7,6 +7,24 @@
 
 export const MULTICALL3_ADDRESS = '0xcA11bde05977b3631167028862bE2a173976CA11' as const;
 
+const EVM_ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/;
+const HEX_CALL_DATA_PATTERN = /^0x(?:[0-9a-fA-F]{2})*$/;
+
+function assertValidMulticallCall(call: MulticallCall3, index: number): void {
+  if (typeof call !== 'object' || call === null || Array.isArray(call)) {
+    throw new TypeError(`Multicall call at index ${index} must be an object`);
+  }
+  if (typeof call.target !== 'string' || !EVM_ADDRESS_PATTERN.test(call.target)) {
+    throw new RangeError(`Multicall call ${index} target must be a 20-byte hex address`);
+  }
+  if (typeof call.allowFailure !== 'boolean') {
+    throw new TypeError(`Multicall call ${index} allowFailure must be a boolean`);
+  }
+  if (typeof call.callData !== 'string' || !HEX_CALL_DATA_PATTERN.test(call.callData)) {
+    throw new RangeError(`Multicall call ${index} callData must be 0x-prefixed even-length hex data`);
+  }
+}
+
 export interface MulticallCall3 {
   target: `0x${string}`;
   allowFailure: boolean;
@@ -63,6 +81,10 @@ export function formatMulticall3Batch(calls: MulticallCall3[]): {
   callCount: number;
   payloadDescription: string;
 } {
+  if (!Array.isArray(calls)) {
+    throw new TypeError('Multicall batch must be an array');
+  }
+  calls.forEach(assertValidMulticallCall);
   return {
     multicallAddress: MULTICALL3_ADDRESS,
     callCount: calls.length,
